@@ -29,7 +29,6 @@ export class AppService {
       descricao: 'Plataforma de coleta inteligente de resíduos recicláveis (modelo Uber/99)',
       documentacaoSwagger: '/api',
       healthCheck: '/health',
-      painelAdmin: '/admin',
     };
   }
 

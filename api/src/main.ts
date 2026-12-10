@@ -1,8 +1,5 @@
-import { existsSync } from 'fs';
-import { join } from 'path';
 import { ClassSerializerInterceptor, ValidationPipe } from '@nestjs/common';
 import { NestFactory, Reflector } from '@nestjs/core';
-import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
@@ -12,12 +9,7 @@ import { AppModule } from './app.module';
  * validação global, serialização de entidades e documentação Swagger.
  */
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
-
-  const cwdPublic = join(process.cwd(), 'public');
-  const distPublic = join(__dirname, '..', 'public');
-  const publicPath = existsSync(cwdPublic) ? cwdPublic : distPublic;
-  app.useStaticAssets(publicPath);
+  const app = await NestFactory.create(AppModule);
 
   // Headers HTTP de segurança (XSS, Clickjacking, MIME-sniffing, etc.)
   app.use(helmet());
@@ -88,7 +80,6 @@ async function bootstrap() {
   console.log('  RecyTech API iniciada com sucesso!');
   console.log('--------------------------------------------------------------');
   console.log(`  Aplicacao    : ${baseUrl}`);
-  console.log(`  Painel Admin : ${baseUrl}/admin`);
   console.log(`  Swagger UI   : ${baseUrl}/api`);
   console.log(`  Swagger JSON : ${baseUrl}/api-json`);
   console.log(`  Health Check : ${baseUrl}/health`);
