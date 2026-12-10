@@ -28,7 +28,7 @@ export class TipoLixoService implements OnModuleInit {
    * Popula automaticamente as categorias padrão caso a tabela ainda esteja vazia.
    */
   async onModuleInit(): Promise<void> {
-    const count = await this.tipoLixoRepository.count();
+    const count = await this.tipoLixoRepository.count({ withDeleted: true });
     if (count === 0) {
       await this.tipoLixoRepository.save(
         CATEGORIAS_PADRAO.map((cat) =>

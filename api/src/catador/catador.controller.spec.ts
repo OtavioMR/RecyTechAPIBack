@@ -11,7 +11,7 @@ describe('CatadorController', () => {
     update: jest.fn().mockResolvedValue({ id: 1 }),
     remove: jest.fn().mockResolvedValue(undefined),
   };
-  const user = { id: 1, nomeCompleto: 'C', nomeUsuario: 'c', role: Role.CATADOR };
+  const user = { id: 1, nomeCompleto: 'C', role: Role.CATADOR };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({

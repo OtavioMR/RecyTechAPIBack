@@ -27,6 +27,9 @@ describe('AdminService & PermissionsGuard', () => {
     create: jest.fn((v) => v),
     save: jest.fn((v) => Promise.resolve({ id: 1, ...v })),
     remove: jest.fn(),
+    softDelete: jest.fn(),
+    restore: jest.fn(),
+    update: jest.fn(),
     find: jest.fn(),
     count: jest.fn().mockResolvedValue(1),
     createQueryBuilder: jest.fn(),
@@ -39,13 +42,37 @@ describe('AdminService & PermissionsGuard', () => {
     create: jest.fn((v) => v),
     save: jest.fn((v) => Promise.resolve(v)),
     remove: jest.fn(),
+    softRemove: jest.fn(),
+    softDelete: jest.fn(),
+    restore: jest.fn(),
+    update: jest.fn(),
     createQueryBuilder: jest.fn(),
   });
+
+  const mockManager = {
+    count: jest.fn().mockResolvedValue(0),
+    update: jest.fn().mockResolvedValue({}),
+    softDelete: jest.fn().mockResolvedValue({}),
+    restore: jest.fn().mockResolvedValue({}),
+    findOne: jest.fn(),
+    createQueryBuilder: jest.fn(() => ({
+      update: jest.fn().mockReturnThis(),
+      set: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      execute: jest.fn().mockResolvedValue({}),
+    })),
+  };
+  const mockDataSource = {
+    transaction: jest.fn(async (cb) => cb(mockManager)),
+  };
+
+  const mockTipoLixoRepo = emptyRepo();
+  const mockUsuarioRepo = emptyRepo();
 
   const superActor: AuthenticatedUser = {
     id: 1,
     nomeCompleto: SUPER_ADMIN_SEED.nomeCompleto,
-    nomeUsuario: SUPER_ADMIN_SEED.email,
     email: SUPER_ADMIN_SEED.email,
     role: Role.SUPER_ADMIN,
     adminNivel: AdminLevel.SUPER_ADMIN,
@@ -55,7 +82,6 @@ describe('AdminService & PermissionsGuard', () => {
   const adminActor: AuthenticatedUser = {
     id: 2,
     nomeCompleto: 'Admin Comum',
-    nomeUsuario: 'admin@recytech.com',
     email: 'admin@recytech.com',
     role: Role.ADMIN,
     adminNivel: AdminLevel.ADMIN,
@@ -68,15 +94,15 @@ describe('AdminService & PermissionsGuard', () => {
       providers: [
         AdminService,
         { provide: getRepositoryToken(Administrador), useValue: mockAdminRepo },
-        { provide: getRepositoryToken(Usuario), useValue: emptyRepo() },
+        { provide: getRepositoryToken(Usuario), useValue: mockUsuarioRepo },
         { provide: getRepositoryToken(DadosUsuario), useValue: emptyRepo() },
         { provide: getRepositoryToken(EnderecoUsuario), useValue: emptyRepo() },
         { provide: getRepositoryToken(Catador), useValue: emptyRepo() },
         { provide: getRepositoryToken(DadosCatador), useValue: emptyRepo() },
         { provide: getRepositoryToken(VeiculoCatador), useValue: emptyRepo() },
         { provide: getRepositoryToken(Pedido), useValue: emptyRepo() },
-        { provide: getRepositoryToken(TipoLixo), useValue: emptyRepo() },
-        { provide: DataSource, useValue: { transaction: jest.fn() } },
+        { provide: getRepositoryToken(TipoLixo), useValue: mockTipoLixoRepo },
+        { provide: DataSource, useValue: mockDataSource },
       ],
     }).compile();
 
@@ -157,5 +183,43 @@ describe('AdminService & PermissionsGuard', () => {
       switchToHttp: () => ({ getRequest: () => ({ user: adminActor }) }),
     } as unknown as ExecutionContext;
     expect(() => guard.canActivate(ctxAdminSemPerm)).toThrow(ForbiddenException);
+  });
+
+  it('deve fazer soft delete de tipo de lixo marcando ativo=false e preservando histórico', async () => {
+    mockTipoLixoRepo.findOne.mockResolvedValue({ id: 2, nome: 'Papel', ativo: true });
+
+    await service.removeTipoLixo(2);
+
+    expect(mockManager.update).toHaveBeenCalledWith(TipoLixo, 2, { ativo: false });
+    expect(mockManager.softDelete).toHaveBeenCalledWith(TipoLixo, 2);
+  });
+
+  it('deve fazer soft delete e restaurar administrador subordinado', async () => {
+    const sub = {
+      id: 5,
+      email: 'op@recytech.com',
+      nivel: AdminLevel.OPERADOR,
+      ativo: true,
+      deletedAt: null,
+    };
+    mockAdminRepo.findOne.mockResolvedValueOnce(sub);
+
+    await service.removeAdmin(5, superActor);
+
+    expect(mockManager.update).toHaveBeenCalledWith(Administrador, 5, { ativo: false });
+    expect(mockManager.softDelete).toHaveBeenCalledWith(Administrador, 5);
+
+    mockAdminRepo.findOne
+      .mockResolvedValueOnce({ ...sub, ativo: false, deletedAt: new Date() })
+      .mockResolvedValueOnce({ ...sub, ativo: true, deletedAt: null });
+    mockAdminRepo.createQueryBuilder.mockReturnValue({
+      where: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue(null),
+    });
+
+    const restored = await service.restaurarAdmin(5, superActor);
+    expect(mockManager.restore).toHaveBeenCalledWith(Administrador, 5);
+    expect(mockManager.update).toHaveBeenCalledWith(Administrador, 5, { ativo: true });
+    expect(restored.ativo).toBe(true);
   });
 });

@@ -8,14 +8,16 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { Role } from '../auth/enums/role.enum';
 import { Catador } from '../catador/entity/catador.entity';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { DadosUsuario } from '../Dados-Usuario/entity/dados-usuario.entity';
 import { EnderecoUsuario } from '../endereco-usuario/entity/endereco-usuario.entity';
+import { ItemPedido } from '../item-pedido/entity/itemPedido.entity';
 import { Pedido } from '../pedido/entity/pedido.entity';
+import { RecusaPedido } from '../pedido/entity/recusa-pedido.entity';
 import { StatusPedido } from '../pedido/enums/status-pedido.enum';
 import { CreateTipoLixoDto } from '../tipo-lixo/dto/create-tipo-lixo.dto';
 import { TipoLixo } from '../tipo-lixo/entity/tipoLixo.entity';
@@ -85,14 +87,17 @@ export class AdminService implements OnModuleInit {
     const emailNormalizado = SUPER_ADMIN_SEED.email.trim().toLowerCase();
     const existente = await this.adminRepository.findOne({
       where: { email: emailNormalizado },
+      withDeleted: true,
     });
 
     if (existente) {
       if (
+        existente.deletedAt !== null ||
         existente.nivel !== AdminLevel.SUPER_ADMIN ||
         !existente.ativo ||
         existente.permissoes.length !== ALL_ADMIN_PERMISSIONS.length
       ) {
+        existente.deletedAt = null;
         existente.nivel = AdminLevel.SUPER_ADMIN;
         existente.permissoes = [...ALL_ADMIN_PERMISSIONS];
         existente.ativo = true;
@@ -200,9 +205,11 @@ export class AdminService implements OnModuleInit {
         .groupBy('pedido.status')
         .getRawMany<{ status: StatusPedido; total: string }>(),
       this.pedidoRepository.find({
+        where: { deletedAt: IsNull() },
         relations: ['usuario', 'catador', 'endereco', 'itens', 'itens.tipoLixo'],
         order: { criadoEm: 'DESC' },
         take: 10,
+        withDeleted: true,
       }),
     ]);
 
@@ -236,17 +243,21 @@ export class AdminService implements OnModuleInit {
     };
   }
 
-  async listUsuarios(busca?: string): Promise<Usuario[]> {
+  async listUsuarios(busca?: string, incluirRemovidos = false): Promise<Usuario[]> {
     const qb = this.usuarioRepository
       .createQueryBuilder('usuario')
       .leftJoinAndSelect('usuario.dadosUsuario', 'dadosUsuario')
       .leftJoinAndSelect('usuario.enderecos', 'enderecos')
       .orderBy('usuario.id', 'DESC');
 
+    if (incluirRemovidos) {
+      qb.withDeleted();
+    }
+
     if (busca && busca.trim()) {
       const term = `%${busca.trim().toLowerCase()}%`;
-      qb.where(
-        'LOWER(usuario.nomeCompleto) LIKE :term OR LOWER(usuario.nomeUsuario) LIKE :term OR LOWER(dadosUsuario.emailUsuario) LIKE :term',
+      qb.andWhere(
+        '(LOWER(usuario.nomeCompleto) LIKE :term OR LOWER(dadosUsuario.emailUsuario) LIKE :term)',
         { term },
       );
     }
@@ -254,11 +265,39 @@ export class AdminService implements OnModuleInit {
     return qb.getMany();
   }
 
-  async getUsuario(id: number): Promise<Usuario> {
-    const usuario = await this.usuarioRepository.findOne({
-      where: { id },
-      relations: ['dadosUsuario', 'enderecos', 'pedidos', 'pedidos.itens', 'pedidos.itens.tipoLixo'],
-    });
+  async getUsuario(id: number, incluirRemovidos = false): Promise<Usuario> {
+    const qb = this.usuarioRepository
+      .createQueryBuilder('usuario')
+      .withDeleted()
+      .leftJoinAndSelect(
+        'usuario.dadosUsuario',
+        'dadosUsuario',
+        incluirRemovidos ? undefined : 'dadosUsuario.deletedAt IS NULL',
+      )
+      .leftJoinAndSelect(
+        'usuario.enderecos',
+        'enderecos',
+        incluirRemovidos ? undefined : 'enderecos.deletedAt IS NULL',
+      )
+      .leftJoinAndSelect(
+        'usuario.pedidos',
+        'pedidos',
+        incluirRemovidos ? undefined : 'pedidos.deletedAt IS NULL',
+      )
+      .leftJoinAndSelect('pedidos.endereco', 'pedidoEndereco')
+      .leftJoinAndSelect(
+        'pedidos.itens',
+        'itens',
+        incluirRemovidos ? undefined : 'itens.deletedAt IS NULL',
+      )
+      .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo')
+      .where('usuario.id = :id', { id });
+
+    if (!incluirRemovidos) {
+      qb.andWhere('usuario.deletedAt IS NULL');
+    }
+
+    const usuario = await qb.getOne();
     if (!usuario) {
       throw new NotFoundException('Morador não encontrado.');
     }
@@ -272,14 +311,6 @@ export class AdminService implements OnModuleInit {
     });
     if (!usuario) {
       throw new NotFoundException('Morador não encontrado.');
-    }
-
-    if (dto.nomeUsuario && dto.nomeUsuario !== usuario.nomeUsuario) {
-      const dup = await this.usuarioRepository.findOne({ where: { nomeUsuario: dto.nomeUsuario } });
-      if (dup && dup.id !== id) {
-        throw new ConflictException('Nome de usuário já está em uso.');
-      }
-      usuario.nomeUsuario = dto.nomeUsuario.trim();
     }
 
     if (dto.nomeCompleto) {
@@ -315,33 +346,142 @@ export class AdminService implements OnModuleInit {
     if (!usuario) {
       throw new NotFoundException('Morador não encontrado.');
     }
-    try {
-      await this.usuarioRepository.remove(usuario);
-    } catch {
-      throw new ConflictException(
-        'Não é possível remover este morador porque ele possui pedidos vinculados.',
-      );
-    }
-  }
 
-  async listEnderecos(): Promise<EnderecoUsuario[]> {
-    return this.enderecoRepository.find({
-      relations: ['usuario'],
-      order: { id: 'DESC' },
+    await this.dataSource.transaction(async (manager) => {
+      const emAndamento = await manager.count(Pedido, {
+        where: {
+          usuario: { id },
+          status: In([StatusPedido.A_CAMINHO, StatusPedido.EM_COLETA]),
+        },
+      });
+      if (emAndamento > 0) {
+        throw new ConflictException(
+          'Não é possível remover este morador enquanto houver uma coleta a caminho ou em andamento.',
+        );
+      }
+
+      await manager
+        .createQueryBuilder()
+        .update(Pedido)
+        .set({
+          status: StatusPedido.CANCELADO,
+          canceladoEm: new Date(),
+          motivoCancelamento: 'Conta do morador removida pela administração',
+        })
+        .where('id_usuario = :id', { id })
+        .andWhere('status IN (:...statuses)', {
+          statuses: [StatusPedido.PENDENTE, StatusPedido.ACEITO],
+        })
+        .andWhere('deleted_at IS NULL')
+        .execute();
+
+      await manager.softDelete(DadosUsuario, { usuario: { id }, deletedAt: IsNull() });
+      await manager.softDelete(EnderecoUsuario, { usuario: { id }, deletedAt: IsNull() });
+      await manager.softDelete(Usuario, id);
     });
   }
 
-  async listCatadores(busca?: string): Promise<Catador[]> {
+  async restaurarUsuario(id: number): Promise<Usuario> {
+    const usuario = await this.usuarioRepository.findOne({
+      where: { id },
+      relations: ['dadosUsuario', 'enderecos'],
+      withDeleted: true,
+    });
+    if (!usuario) {
+      throw new NotFoundException('Morador não encontrado.');
+    }
+    if (!usuario.deletedAt) {
+      throw new ConflictException('Este morador já está ativo.');
+    }
+
+    if (usuario.dadosUsuario?.emailUsuario) {
+      const emailEmUso = await this.dadosUsuarioRepository.findOne({
+        where: { emailUsuario: usuario.dadosUsuario.emailUsuario },
+      });
+      if (emailEmUso) {
+        throw new ConflictException(
+          'Não é possível restaurar este morador porque o e-mail já está em uso por outra conta ativa.',
+        );
+      }
+    }
+
+    const cutoffMs = usuario.deletedAt.getTime() - 100;
+    const enderecosElegiveis = (usuario.enderecos ?? []).filter(
+      (e) => e.deletedAt && e.deletedAt.getTime() >= cutoffMs,
+    );
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.restore(Usuario, id);
+      await manager.restore(DadosUsuario, { usuario: { id } });
+      if (enderecosElegiveis.length > 0) {
+        await manager.restore(
+          EnderecoUsuario,
+          enderecosElegiveis.map((e) => e.id),
+        );
+      }
+    });
+
+    return this.getUsuario(id);
+  }
+
+  async listEnderecos(incluirRemovidos = false): Promise<EnderecoUsuario[]> {
+    return this.enderecoRepository.find({
+      relations: ['usuario'],
+      order: { id: 'DESC' },
+      withDeleted: incluirRemovidos,
+    });
+  }
+
+  async removeEndereco(id: number): Promise<void> {
+    const endereco = await this.enderecoRepository.findOne({ where: { id } });
+    if (!endereco) {
+      throw new NotFoundException('Endereço não encontrado.');
+    }
+    await this.enderecoRepository.softRemove(endereco);
+  }
+
+  async restaurarEndereco(id: number): Promise<EnderecoUsuario> {
+    const endereco = await this.enderecoRepository.findOne({
+      where: { id },
+      relations: ['usuario'],
+      withDeleted: true,
+    });
+    if (!endereco) {
+      throw new NotFoundException('Endereço não encontrado.');
+    }
+    if (!endereco.deletedAt) {
+      throw new ConflictException('Este endereço já está ativo.');
+    }
+    if (endereco.usuario?.deletedAt) {
+      throw new ConflictException('Restaure o morador antes de restaurar este endereço.');
+    }
+
+    await this.enderecoRepository.restore(id);
+    const restaurado = await this.enderecoRepository.findOne({
+      where: { id },
+      relations: ['usuario'],
+    });
+    if (!restaurado) {
+      throw new NotFoundException('Endereço não encontrado após restauração.');
+    }
+    return restaurado;
+  }
+
+  async listCatadores(busca?: string, incluirRemovidos = false): Promise<Catador[]> {
     const qb = this.catadorRepository
       .createQueryBuilder('catador')
       .leftJoinAndSelect('catador.dadosCatador', 'dadosCatador')
       .leftJoinAndSelect('catador.veiculos', 'veiculos')
       .orderBy('catador.id', 'DESC');
 
+    if (incluirRemovidos) {
+      qb.withDeleted();
+    }
+
     if (busca && busca.trim()) {
       const term = `%${busca.trim().toLowerCase()}%`;
-      qb.where(
-        'LOWER(catador.nomeCompleto) LIKE :term OR LOWER(catador.nomeUsuario) LIKE :term OR LOWER(dadosCatador.email) LIKE :term',
+      qb.andWhere(
+        '(LOWER(catador.nomeCompleto) LIKE :term OR LOWER(dadosCatador.email) LIKE :term)',
         { term },
       );
     }
@@ -349,11 +489,33 @@ export class AdminService implements OnModuleInit {
     return qb.getMany();
   }
 
-  async getCatador(id: number): Promise<Catador> {
-    const catador = await this.catadorRepository.findOne({
-      where: { id },
-      relations: ['dadosCatador', 'veiculos', 'pedidos', 'pedidos.endereco'],
-    });
+  async getCatador(id: number, incluirRemovidos = false): Promise<Catador> {
+    const qb = this.catadorRepository
+      .createQueryBuilder('catador')
+      .withDeleted()
+      .leftJoinAndSelect(
+        'catador.dadosCatador',
+        'dadosCatador',
+        incluirRemovidos ? undefined : 'dadosCatador.deletedAt IS NULL',
+      )
+      .leftJoinAndSelect(
+        'catador.veiculos',
+        'veiculos',
+        incluirRemovidos ? undefined : 'veiculos.deletedAt IS NULL',
+      )
+      .leftJoinAndSelect(
+        'catador.pedidos',
+        'pedidos',
+        incluirRemovidos ? undefined : 'pedidos.deletedAt IS NULL',
+      )
+      .leftJoinAndSelect('pedidos.endereco', 'pedidoEndereco')
+      .where('catador.id = :id', { id });
+
+    if (!incluirRemovidos) {
+      qb.andWhere('catador.deletedAt IS NULL');
+    }
+
+    const catador = await qb.getOne();
     if (!catador) {
       throw new NotFoundException('Catador não encontrado.');
     }
@@ -367,14 +529,6 @@ export class AdminService implements OnModuleInit {
     });
     if (!catador) {
       throw new NotFoundException('Catador não encontrado.');
-    }
-
-    if (dto.nomeUsuario && dto.nomeUsuario !== catador.nomeUsuario) {
-      const dup = await this.catadorRepository.findOne({ where: { nomeUsuario: dto.nomeUsuario } });
-      if (dup && dup.id !== id) {
-        throw new ConflictException('Nome de usuário já está em uso.');
-      }
-      catador.nomeUsuario = dto.nomeUsuario.trim();
     }
 
     if (dto.nomeCompleto) {
@@ -410,25 +564,142 @@ export class AdminService implements OnModuleInit {
     if (!catador) {
       throw new NotFoundException('Catador não encontrado.');
     }
-    try {
-      await this.catadorRepository.remove(catador);
-    } catch {
-      throw new ConflictException(
-        'Não é possível remover este catador porque ele possui coletas vinculadas.',
-      );
-    }
-  }
 
-  async listVeiculos(): Promise<VeiculoCatador[]> {
-    return this.veiculoRepository.find({
-      relations: ['catador'],
-      order: { id: 'DESC' },
+    await this.dataSource.transaction(async (manager) => {
+      const emAndamento = await manager.count(Pedido, {
+        where: {
+          catador: { id },
+          status: In([StatusPedido.A_CAMINHO, StatusPedido.EM_COLETA]),
+        },
+      });
+      if (emAndamento > 0) {
+        throw new ConflictException(
+          'Não é possível remover este catador enquanto houver uma coleta a caminho ou em andamento.',
+        );
+      }
+
+      await manager
+        .createQueryBuilder()
+        .update(Pedido)
+        .set({
+          status: StatusPedido.PENDENTE,
+          catador: null,
+          aceitoEm: null,
+        })
+        .where('id_catador = :id', { id })
+        .andWhere('status = :status', { status: StatusPedido.ACEITO })
+        .andWhere('deleted_at IS NULL')
+        .execute();
+
+      await manager.softDelete(DadosCatador, { catador: { id }, deletedAt: IsNull() });
+      await manager.softDelete(VeiculoCatador, { catador: { id }, deletedAt: IsNull() });
+      await manager.softDelete(RecusaPedido, { catador: { id }, deletedAt: IsNull() });
+      await manager.softDelete(Catador, id);
     });
   }
 
-  async listPedidos(status?: StatusPedido): Promise<Pedido[]> {
+  async restaurarCatador(id: number): Promise<Catador> {
+    const catador = await this.catadorRepository.findOne({
+      where: { id },
+      relations: ['dadosCatador', 'veiculos'],
+      withDeleted: true,
+    });
+    if (!catador) {
+      throw new NotFoundException('Catador não encontrado.');
+    }
+    if (!catador.deletedAt) {
+      throw new ConflictException('Este catador já está ativo.');
+    }
+
+    if (catador.dadosCatador?.email) {
+      const emailEmUso = await this.dadosCatadorRepository.findOne({
+        where: { email: catador.dadosCatador.email },
+      });
+      if (emailEmUso) {
+        throw new ConflictException(
+          'Não é possível restaurar este catador porque o e-mail já está em uso por outra conta ativa.',
+        );
+      }
+    }
+
+    const cutoffMs = catador.deletedAt.getTime() - 100;
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.restore(Catador, id);
+      await manager.restore(DadosCatador, { catador: { id } });
+
+      const veiculosElegiveis = (catador.veiculos ?? []).filter(
+        (v) => v.deletedAt && v.deletedAt.getTime() >= cutoffMs,
+      );
+      for (const veiculo of veiculosElegiveis) {
+        const placaAtiva = await manager.findOne(VeiculoCatador, {
+          where: { placa: veiculo.placa },
+        });
+        if (!placaAtiva) {
+          await manager.restore(VeiculoCatador, veiculo.id);
+        }
+      }
+    });
+
+    return this.getCatador(id);
+  }
+
+  async listVeiculos(incluirRemovidos = false): Promise<VeiculoCatador[]> {
+    return this.veiculoRepository.find({
+      relations: ['catador'],
+      order: { id: 'DESC' },
+      withDeleted: incluirRemovidos,
+    });
+  }
+
+  async removeVeiculo(id: number): Promise<void> {
+    const veiculo = await this.veiculoRepository.findOne({ where: { id } });
+    if (!veiculo) {
+      throw new NotFoundException('Veículo não encontrado.');
+    }
+    await this.veiculoRepository.softRemove(veiculo);
+  }
+
+  async restaurarVeiculo(id: number): Promise<VeiculoCatador> {
+    const veiculo = await this.veiculoRepository.findOne({
+      where: { id },
+      relations: ['catador'],
+      withDeleted: true,
+    });
+    if (!veiculo) {
+      throw new NotFoundException('Veículo não encontrado.');
+    }
+    if (!veiculo.deletedAt) {
+      throw new ConflictException('Este veículo já está ativo.');
+    }
+    if (veiculo.catador?.deletedAt) {
+      throw new ConflictException('Restaure o catador antes de restaurar este veículo.');
+    }
+
+    const placaEmUso = await this.veiculoRepository.findOne({
+      where: { placa: veiculo.placa },
+    });
+    if (placaEmUso) {
+      throw new ConflictException(
+        'Não é possível restaurar este veículo porque a placa já está cadastrada em outro veículo ativo.',
+      );
+    }
+
+    await this.veiculoRepository.restore(id);
+    const restaurado = await this.veiculoRepository.findOne({
+      where: { id },
+      relations: ['catador'],
+    });
+    if (!restaurado) {
+      throw new NotFoundException('Veículo não encontrado após restauração.');
+    }
+    return restaurado;
+  }
+
+  async listPedidos(status?: StatusPedido, incluirRemovidos = false): Promise<Pedido[]> {
     const qb = this.pedidoRepository
       .createQueryBuilder('pedido')
+      .withDeleted()
       .leftJoinAndSelect('pedido.usuario', 'usuario')
       .leftJoinAndSelect('usuario.dadosUsuario', 'dadosUsuario')
       .leftJoinAndSelect('pedido.catador', 'catador')
@@ -438,16 +709,20 @@ export class AdminService implements OnModuleInit {
       .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo')
       .orderBy('pedido.criadoEm', 'DESC');
 
+    if (!incluirRemovidos) {
+      qb.andWhere('pedido.deletedAt IS NULL');
+    }
+
     if (status) {
-      qb.where('pedido.status = :status', { status });
+      qb.andWhere('pedido.status = :status', { status });
     }
 
     return qb.getMany();
   }
 
-  async getPedido(id: number): Promise<Pedido> {
+  async getPedido(id: number, incluirRemovidos = false): Promise<Pedido> {
     const pedido = await this.pedidoRepository.findOne({
-      where: { id },
+      where: incluirRemovidos ? { id } : { id, deletedAt: IsNull() },
       relations: [
         'usuario',
         'usuario.dadosUsuario',
@@ -459,11 +734,62 @@ export class AdminService implements OnModuleInit {
         'recusas',
         'recusas.catador',
       ],
+      withDeleted: true,
     });
     if (!pedido) {
       throw new NotFoundException('Pedido de coleta não encontrado.');
     }
     return pedido;
+  }
+
+  async removePedido(id: number): Promise<void> {
+    const pedido = await this.pedidoRepository.findOne({ where: { id } });
+    if (!pedido) {
+      throw new NotFoundException('Pedido de coleta não encontrado.');
+    }
+    if (
+      pedido.status === StatusPedido.A_CAMINHO ||
+      pedido.status === StatusPedido.EM_COLETA
+    ) {
+      throw new ConflictException(
+        'Não é possível remover uma coleta a caminho ou em andamento.',
+      );
+    }
+
+    await this.dataSource.transaction(async (manager) => {
+      if (pedido.status === StatusPedido.PENDENTE || pedido.status === StatusPedido.ACEITO) {
+        await manager.update(Pedido, id, {
+          status: StatusPedido.CANCELADO,
+          canceladoEm: new Date(),
+          motivoCancelamento: pedido.motivoCancelamento || 'Removido pela administração',
+        });
+      }
+
+      await manager.softDelete(ItemPedido, { pedido: { id }, deletedAt: IsNull() });
+      await manager.softDelete(RecusaPedido, { pedido: { id }, deletedAt: IsNull() });
+      await manager.softDelete(Pedido, id);
+    });
+  }
+
+  async restaurarPedido(id: number): Promise<Pedido> {
+    const pedido = await this.pedidoRepository.findOne({
+      where: { id },
+      withDeleted: true,
+    });
+    if (!pedido) {
+      throw new NotFoundException('Pedido de coleta não encontrado.');
+    }
+    if (!pedido.deletedAt) {
+      throw new ConflictException('Este pedido já está ativo.');
+    }
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.restore(Pedido, id);
+      await manager.restore(ItemPedido, { pedido: { id } });
+      await manager.restore(RecusaPedido, { pedido: { id } });
+    });
+
+    return this.getPedido(id);
   }
 
   async updatePedidoStatus(id: number, dto: AdminUpdatePedidoStatusDto): Promise<Pedido> {
@@ -491,8 +817,11 @@ export class AdminService implements OnModuleInit {
     return this.getPedido(id);
   }
 
-  async listTiposLixo(): Promise<TipoLixo[]> {
-    return this.tipoLixoRepository.find({ order: { id: 'ASC' } });
+  async listTiposLixo(incluirRemovidos = false): Promise<TipoLixo[]> {
+    return this.tipoLixoRepository.find({
+      order: { id: 'ASC' },
+      withDeleted: incluirRemovidos,
+    });
   }
 
   async createTipoLixo(dto: CreateTipoLixoDto): Promise<TipoLixo> {
@@ -546,18 +875,51 @@ export class AdminService implements OnModuleInit {
     if (!tipo) {
       throw new NotFoundException('Tipo de lixo não encontrado.');
     }
-    try {
-      await this.tipoLixoRepository.remove(tipo);
-    } catch {
-      throw new ConflictException(
-        'Não é possível remover este tipo de lixo porque há itens de coleta vinculados. Desative-o em vez de excluir.',
-      );
-    }
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.update(TipoLixo, id, { ativo: false });
+      await manager.softDelete(TipoLixo, id);
+    });
   }
 
-  async listAdmins(): Promise<Administrador[]> {
+  async restaurarTipoLixo(id: number): Promise<TipoLixo> {
+    const tipo = await this.tipoLixoRepository.findOne({
+      where: { id },
+      withDeleted: true,
+    });
+    if (!tipo) {
+      throw new NotFoundException('Tipo de lixo não encontrado.');
+    }
+    if (!tipo.deletedAt) {
+      throw new ConflictException('Este tipo de lixo já está ativo.');
+    }
+
+    const dup = await this.tipoLixoRepository
+      .createQueryBuilder('t')
+      .where('LOWER(t.nome) = LOWER(:nome)', { nome: tipo.nome.trim() })
+      .getOne();
+    if (dup && dup.id !== id) {
+      throw new ConflictException(
+        'Não é possível restaurar este tipo de lixo porque já existe outra categoria ativa com este nome.',
+      );
+    }
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.restore(TipoLixo, id);
+      await manager.update(TipoLixo, id, { ativo: true });
+    });
+
+    const restaurado = await this.tipoLixoRepository.findOne({ where: { id } });
+    if (!restaurado) {
+      throw new NotFoundException('Tipo de lixo não encontrado após restauração.');
+    }
+    return restaurado;
+  }
+
+  async listAdmins(incluirRemovidos = false): Promise<Administrador[]> {
     return this.adminRepository.find({
       order: { id: 'ASC' },
+      withDeleted: incluirRemovidos,
     });
   }
 
@@ -693,7 +1055,51 @@ export class AdminService implements OnModuleInit {
       );
     }
 
-    await this.adminRepository.remove(target);
+    await this.dataSource.transaction(async (manager) => {
+      await manager.update(Administrador, id, { ativo: false });
+      await manager.softDelete(Administrador, id);
+    });
+  }
+
+  async restaurarAdmin(id: number, actor: AuthenticatedUser): Promise<Administrador> {
+    const target = await this.adminRepository.findOne({
+      where: { id },
+      withDeleted: true,
+    });
+    if (!target) {
+      throw new NotFoundException('Administrador não encontrado.');
+    }
+    if (!target.deletedAt) {
+      throw new ConflictException('Este administrador já está ativo.');
+    }
+
+    if (target.nivel === AdminLevel.SUPER_ADMIN) {
+      throw new ForbiddenException('Não é permitido alterar ou restaurar o Super Administrador.');
+    }
+
+    const actorRank = this.getActorRank(actor);
+    if (ADMIN_LEVEL_RANK[target.nivel] >= actorRank) {
+      throw new ForbiddenException(
+        'Você não tem hierarquia suficiente para restaurar este administrador.',
+      );
+    }
+
+    const emailDup = await this.adminRepository
+      .createQueryBuilder('admin')
+      .where('LOWER(admin.email) = LOWER(:email)', { email: target.email.trim().toLowerCase() })
+      .getOne();
+    if (emailDup && emailDup.id !== id) {
+      throw new ConflictException(
+        'Não é possível restaurar este administrador porque o e-mail já está em uso por outro administrador ativo.',
+      );
+    }
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.restore(Administrador, id);
+      await manager.update(Administrador, id, { ativo: true });
+    });
+
+    return this.getMe(id);
   }
 
   private getActorRank(actor: AuthenticatedUser): number {

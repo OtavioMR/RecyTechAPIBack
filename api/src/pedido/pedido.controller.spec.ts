@@ -17,8 +17,8 @@ describe('PedidoController', () => {
     atualizarStatusPorCatador: jest.fn().mockResolvedValue({ id: 1, status: StatusPedido.A_CAMINHO }),
     cancelarPorUsuario: jest.fn().mockResolvedValue({ id: 1, status: StatusPedido.CANCELADO }),
   };
-  const morador = { id: 1, nomeCompleto: 'M', nomeUsuario: 'm', role: Role.USUARIO };
-  const catador = { id: 2, nomeCompleto: 'C', nomeUsuario: 'c', role: Role.CATADOR };
+  const morador = { id: 1, nomeCompleto: 'M', role: Role.USUARIO };
+  const catador = { id: 2, nomeCompleto: 'C', role: Role.CATADOR };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({

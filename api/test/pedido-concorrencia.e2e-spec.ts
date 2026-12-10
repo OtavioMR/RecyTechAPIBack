@@ -29,7 +29,6 @@ describe('Concorrência no Aceite de Pedido — Lock Pessimista (E2E)', () => {
       .post('/usuarios')
       .send({
         nomeCompleto: 'Morador Concorrencia',
-        nomeUsuario: 'morador.conc',
         email: 'morador.conc@recytech.com',
         senha: 'Password@123',
       })
@@ -72,7 +71,6 @@ describe('Concorrência no Aceite de Pedido — Lock Pessimista (E2E)', () => {
         .post('/catadores')
         .send({
           nomeCompleto: `Catador ${i}`,
-          nomeUsuario: `catador.conc.${i}`,
           email: `catador.conc.${i}@recytech.com`,
           senha: 'Password@123',
         })

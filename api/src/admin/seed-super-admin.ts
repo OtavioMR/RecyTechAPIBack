@@ -49,13 +49,14 @@ async function seedSuperAdmin() {
     const email = 'otavvioo11@gmail.com';
     const senhaHash = await bcrypt.hash('senha123', 12);
 
-    let admin = await repo.findOne({ where: { email } });
+    let admin = await repo.findOne({ where: { email }, withDeleted: true });
     if (admin) {
       admin.nomeCompleto = 'Otávio Monteiro Rodrigues';
       admin.senha = senhaHash;
       admin.nivel = AdminLevel.SUPER_ADMIN;
       admin.permissoes = [...ALL_ADMIN_PERMISSIONS];
       admin.ativo = true;
+      admin.deletedAt = null;
       await repo.save(admin);
       console.log(`Super Administrador atualizado no banco: ${admin.nomeCompleto} (${admin.email}) [id=${admin.id}]`);
     } else {

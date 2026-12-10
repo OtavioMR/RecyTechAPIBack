@@ -1,4 +1,4 @@
-import { Column, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, DeleteDateColumn, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { Pedido } from '../../pedido/entity/pedido.entity';
 import { TipoLixo } from '../../tipo-lixo/entity/tipoLixo.entity';
 import { QuantidadeItem } from '../enums/quantidade-item.enum';
@@ -21,4 +21,7 @@ export class ItemPedido {
   @ManyToOne(() => Pedido, (pedido) => pedido.itens, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'id_pedido' })
   pedido: Pedido;
+
+  @DeleteDateColumn({ name: 'deleted_at', nullable: true })
+  deletedAt: Date | null;
 }

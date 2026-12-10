@@ -44,8 +44,8 @@ export class AuthService {
       usuario: {
         id: dadosUsuario.usuario.id,
         nomeCompleto: dadosUsuario.usuario.nomeCompleto,
-        nomeUsuario: dadosUsuario.usuario.nomeUsuario,
         email: dadosUsuario.emailUsuario,
+        avatarUrl: dadosUsuario.usuario.avatarUrl ?? null,
         role: Role.USUARIO,
       },
     };
@@ -76,8 +76,8 @@ export class AuthService {
       catador: {
         id: dadosCatador.catador.id,
         nomeCompleto: dadosCatador.catador.nomeCompleto,
-        nomeUsuario: dadosCatador.catador.nomeUsuario,
         email: dadosCatador.email,
+        avatarUrl: dadosCatador.catador.avatarUrl ?? null,
         role: Role.CATADOR,
       },
     };

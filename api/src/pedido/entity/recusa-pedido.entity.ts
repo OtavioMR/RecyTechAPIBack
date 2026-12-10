@@ -1,10 +1,11 @@
 import {
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
-  Unique,
 } from 'typeorm';
 import { Catador } from '../../catador/entity/catador.entity';
 import { Pedido } from './pedido.entity';
@@ -14,7 +15,10 @@ import { Pedido } from './pedido.entity';
  * Mantém o pedido `pendente` para outros catadores, ocultando-o apenas da fila deste catador.
  */
 @Entity('recusas_pedido')
-@Unique(['pedido', 'catador'])
+@Index('UQ_recusas_pedido_catador_active', ['pedido', 'catador'], {
+  unique: true,
+  where: '"deleted_at" IS NULL',
+})
 export class RecusaPedido {
   @PrimaryGeneratedColumn()
   id: number;
@@ -29,4 +33,7 @@ export class RecusaPedido {
 
   @CreateDateColumn()
   criadoEm: Date;
+
+  @DeleteDateColumn({ name: 'deleted_at', nullable: true })
+  deletedAt: Date | null;
 }

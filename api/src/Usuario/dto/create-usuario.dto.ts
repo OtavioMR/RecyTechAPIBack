@@ -11,13 +11,6 @@ export class CreateUsuarioDto {
   @MaxLength(120)
   nomeCompleto: string;
 
-  @ApiProperty({ example: 'maria.oliveira', description: 'Nome de usuário único' })
-  @IsString()
-  @IsNotEmpty({ message: 'O nome de usuário é obrigatório.' })
-  @MinLength(3, { message: 'O nome de usuário deve ter pelo menos 3 caracteres.' })
-  @MaxLength(50)
-  nomeUsuario: string;
-
   @ApiProperty({ example: 'maria@recytech.com', description: 'E-mail único para login e contato' })
   @IsEmail({}, { message: 'Informe um e-mail válido.' })
   @IsNotEmpty({ message: 'O e-mail é obrigatório.' })

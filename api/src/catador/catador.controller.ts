@@ -69,8 +69,13 @@ export class CatadorController {
   @Delete('me')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Excluir minha conta de catador' })
-  @ApiResponse({ status: 204, description: 'Conta removida com sucesso.' })
+  @ApiOperation({
+    summary: 'Encerrar minha conta de catador (soft delete)',
+    description:
+      'Desativa logicamente a conta e seus veículos, devolve coletas apenas aceitas para a fila e preserva o histórico.',
+  })
+  @ApiResponse({ status: 204, description: 'Conta encerrada com sucesso.' })
+  @ApiResponse({ status: 409, description: 'Conta possui coleta a caminho ou em andamento.' })
   removeProfile(@CurrentUser() user: AuthenticatedUser) {
     return this.catadorService.remove(user.id);
   }

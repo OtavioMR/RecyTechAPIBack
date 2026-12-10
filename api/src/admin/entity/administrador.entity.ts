@@ -2,7 +2,9 @@ import { Exclude } from 'class-transformer';
 import {
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
+  Index,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
@@ -15,6 +17,10 @@ import { AdminPermission } from '../enums/admin-permission.enum';
  * e permissões granulares em JSONB.
  */
 @Entity('administradores')
+@Index('UQ_administradores_email_active', ['email'], {
+  unique: true,
+  where: '"deleted_at" IS NULL',
+})
 export class Administrador {
   @PrimaryGeneratedColumn()
   id: number;
@@ -22,7 +28,7 @@ export class Administrador {
   @Column()
   nomeCompleto: string;
 
-  @Column({ unique: true })
+  @Column()
   email: string;
 
   @Exclude()
@@ -53,4 +59,7 @@ export class Administrador {
 
   @UpdateDateColumn()
   atualizadoEm: Date;
+
+  @DeleteDateColumn({ name: 'deleted_at', nullable: true })
+  deletedAt: Date | null;
 }

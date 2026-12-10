@@ -105,10 +105,10 @@ export class VeiculoCatadorService {
   }
 
   /**
-   * Remove um veículo pertencente ao catador autenticado.
+   * Remove logicamente (soft delete) um veículo pertencente ao catador autenticado.
    */
   async remove(id: number, catadorId: number): Promise<void> {
     const veiculo = await this.findOneByOwner(id, catadorId);
-    await this.veiculoRepository.remove(veiculo);
+    await this.veiculoRepository.softRemove(veiculo);
   }
 }

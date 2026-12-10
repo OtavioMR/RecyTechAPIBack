@@ -1,5 +1,15 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Length,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
 /**
  * DTO validado para atualização parcial de um endereço do Morador.
@@ -46,4 +56,29 @@ export class UpdateEnderecoUsuarioDto {
   @IsString()
   @Matches(/^\d{5}-?\d{3}$/, { message: 'CEP inválido. Use o formato 00000-000 ou 00000000.' })
   cep?: string;
+
+  @ApiPropertyOptional({ example: 'Trabalho' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  apelido?: string;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  favorito?: boolean;
+
+  @ApiPropertyOptional({ example: -23.55052 })
+  @IsOptional()
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude?: number;
+
+  @ApiPropertyOptional({ example: -46.633308 })
+  @IsOptional()
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude?: number;
 }

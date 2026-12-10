@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
 
 /**
  * Campos opcionais permitidos para atualização do perfil do Catador autenticado.
@@ -10,13 +10,6 @@ export class UpdateCatadorDto {
   @IsString()
   @MaxLength(120)
   nomeCompleto?: string;
-
-  @ApiPropertyOptional({ example: 'carlos.souza' })
-  @IsOptional()
-  @IsString()
-  @MinLength(3)
-  @MaxLength(50)
-  nomeUsuario?: string;
 
   @ApiPropertyOptional({ example: 'carlos.novo@recytech.com' })
   @IsOptional()
@@ -29,4 +22,11 @@ export class UpdateCatadorDto {
   @MinLength(6, { message: 'A senha deve ter pelo menos 6 caracteres.' })
   @MaxLength(100)
   senha?: string;
+
+  @ApiPropertyOptional({ description: 'Foto de perfil em Data URL (JPEG/PNG) ou null para remover', nullable: true })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(500_000)
+  avatarUrl?: string | null;
 }

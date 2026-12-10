@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { Role } from '../auth/enums/role.enum';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { Catador } from '../catador/entity/catador.entity';
@@ -113,16 +113,18 @@ export class PedidoService {
   async findMeusPedidos(user: AuthenticatedUser, status?: StatusPedido): Promise<Pedido[]> {
     const qb = this.pedidoRepository
       .createQueryBuilder('pedido')
+      .withDeleted()
       .leftJoinAndSelect('pedido.usuario', 'usuario')
       .leftJoinAndSelect('pedido.catador', 'catador')
       .leftJoinAndSelect('pedido.endereco', 'endereco')
       .leftJoinAndSelect('pedido.itens', 'itens')
-      .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo');
+      .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo')
+      .where('pedido.deletedAt IS NULL');
 
     if (user.role === Role.USUARIO) {
-      qb.where('usuario.id = :userId', { userId: user.id });
+      qb.andWhere('usuario.id = :userId', { userId: user.id });
     } else {
-      qb.where('catador.id = :userId', { userId: user.id });
+      qb.andWhere('catador.id = :userId', { userId: user.id });
     }
 
     if (status) {
@@ -138,17 +140,21 @@ export class PedidoService {
   async findDisponiveisParaCatador(catadorId: number): Promise<Pedido[]> {
     return this.pedidoRepository
       .createQueryBuilder('pedido')
+      .withDeleted()
       .leftJoinAndSelect('pedido.usuario', 'usuario')
       .leftJoinAndSelect('pedido.endereco', 'endereco')
       .leftJoinAndSelect('pedido.itens', 'itens')
       .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo')
-      .where('pedido.status = :status', { status: StatusPedido.PENDENTE })
+      .where('pedido.deletedAt IS NULL')
+      .andWhere('pedido.status = :status', { status: StatusPedido.PENDENTE })
+      .andWhere('usuario.deletedAt IS NULL')
       .andWhere((qb) => {
         const subQuery = qb
           .subQuery()
           .select('recusa.id_pedido')
           .from(RecusaPedido, 'recusa')
           .where('recusa.id_catador = :catadorId')
+          .andWhere('recusa.deleted_at IS NULL')
           .getQuery();
         return `pedido.id NOT IN ${subQuery}`;
       })
@@ -377,8 +383,9 @@ export class PedidoService {
    */
   private async findByIdInternal(id: number): Promise<Pedido> {
     const pedido = await this.pedidoRepository.findOne({
-      where: { id },
+      where: { id, deletedAt: IsNull() },
       relations: ['usuario', 'catador', 'endereco', 'itens', 'itens.tipoLixo'],
+      withDeleted: true,
     });
 
     if (!pedido) {

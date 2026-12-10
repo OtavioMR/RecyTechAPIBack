@@ -48,7 +48,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       return {
         id: usuario.id,
         nomeCompleto: usuario.nomeCompleto,
-        nomeUsuario: usuario.nomeUsuario,
+        email: usuario.dadosUsuario?.emailUsuario,
+        avatarUrl: usuario.avatarUrl ?? null,
         role: Role.USUARIO,
       };
     }
@@ -62,7 +63,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       return {
         id: catador.id,
         nomeCompleto: catador.nomeCompleto,
-        nomeUsuario: catador.nomeUsuario,
+        email: catador.dadosCatador?.email,
+        avatarUrl: catador.avatarUrl ?? null,
         role: Role.CATADOR,
       };
     }
@@ -80,7 +82,6 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       return {
         id: admin.id,
         nomeCompleto: admin.nomeCompleto,
-        nomeUsuario: admin.email,
         email: admin.email,
         role,
         adminNivel: admin.nivel,

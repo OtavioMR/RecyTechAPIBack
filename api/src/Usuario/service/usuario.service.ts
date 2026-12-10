@@ -1,8 +1,11 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { DadosUsuario } from '../../Dados-Usuario/entity/dados-usuario.entity';
+import { EnderecoUsuario } from '../../endereco-usuario/entity/endereco-usuario.entity';
+import { Pedido } from '../../pedido/entity/pedido.entity';
+import { StatusPedido } from '../../pedido/enums/status-pedido.enum';
 import { CreateUsuarioDto } from '../dto/create-usuario.dto';
 import { UpdateUsuarioDto } from '../dto/update-usuario.dto';
 import { Usuario } from '../entity/usuario.entity';
@@ -28,13 +31,6 @@ export class UsuarioService {
    * evitando usuários órfãos sem e-mail em caso de falha parcial.
    */
   async create(dto: CreateUsuarioDto) {
-    const usuarioExistente = await this.usuarioRepository.findOne({
-      where: { nomeUsuario: dto.nomeUsuario },
-    });
-    if (usuarioExistente) {
-      throw new ConflictException('Este nome de usuário já está em uso.');
-    }
-
     const emailExistente = await this.dadosUsuarioRepository.findOne({
       where: { emailUsuario: dto.email },
     });
@@ -47,7 +43,6 @@ export class UsuarioService {
     return this.dataSource.transaction(async (manager) => {
       const novoUsuario = manager.create(Usuario, {
         nomeCompleto: dto.nomeCompleto,
-        nomeUsuario: dto.nomeUsuario,
         senha: senhaHash,
       });
       const usuarioSalvo = await manager.save(Usuario, novoUsuario);
@@ -61,8 +56,8 @@ export class UsuarioService {
       return {
         id: usuarioSalvo.id,
         nomeCompleto: usuarioSalvo.nomeCompleto,
-        nomeUsuario: usuarioSalvo.nomeUsuario,
         email: dadosSalvos.emailUsuario,
+        avatarUrl: usuarioSalvo.avatarUrl ?? null,
       };
     });
   }
@@ -87,7 +82,10 @@ export class UsuarioService {
    * Busca leve utilizada pela `JwtStrategy` para validar o token sem lançar `404`.
    */
   async findByIdOrNull(id: number): Promise<Usuario | null> {
-    return this.usuarioRepository.findOne({ where: { id } });
+    return this.usuarioRepository.findOne({
+      where: { id },
+      relations: ['dadosUsuario'],
+    });
   }
 
   /**
@@ -116,18 +114,12 @@ export class UsuarioService {
       throw new NotFoundException('Usuário não encontrado.');
     }
 
-    if (dto.nomeUsuario && dto.nomeUsuario !== usuario.nomeUsuario) {
-      const existente = await this.usuarioRepository.findOne({
-        where: { nomeUsuario: dto.nomeUsuario },
-      });
-      if (existente && existente.id !== id) {
-        throw new ConflictException('Este nome de usuário já está em uso.');
-      }
-      usuario.nomeUsuario = dto.nomeUsuario;
-    }
-
     if (dto.nomeCompleto) {
       usuario.nomeCompleto = dto.nomeCompleto;
+    }
+
+    if (dto.avatarUrl !== undefined) {
+      usuario.avatarUrl = dto.avatarUrl;
     }
 
     if (dto.senha) {
@@ -155,13 +147,47 @@ export class UsuarioService {
   }
 
   /**
-   * Remove a conta do Morador autenticado (dados vinculados são removidos via CASCADE).
+   * Remove logicamente (soft delete) a conta do Morador autenticado,
+   * preservando o histórico de pedidos e cancelando pedidos ainda não iniciados.
    */
   async remove(id: number): Promise<void> {
     const usuario = await this.usuarioRepository.findOne({ where: { id } });
     if (!usuario) {
       throw new NotFoundException('Usuário não encontrado.');
     }
-    await this.usuarioRepository.delete(id);
+
+    await this.dataSource.transaction(async (manager) => {
+      const emAndamento = await manager.count(Pedido, {
+        where: {
+          usuario: { id },
+          status: In([StatusPedido.A_CAMINHO, StatusPedido.EM_COLETA]),
+        },
+      });
+
+      if (emAndamento > 0) {
+        throw new ConflictException(
+          'Não é possível encerrar a conta enquanto houver uma coleta a caminho ou em andamento.',
+        );
+      }
+
+      await manager
+        .createQueryBuilder()
+        .update(Pedido)
+        .set({
+          status: StatusPedido.CANCELADO,
+          canceladoEm: new Date(),
+          motivoCancelamento: 'Conta do morador encerrada',
+        })
+        .where('id_usuario = :id', { id })
+        .andWhere('status IN (:...statuses)', {
+          statuses: [StatusPedido.PENDENTE, StatusPedido.ACEITO],
+        })
+        .andWhere('deleted_at IS NULL')
+        .execute();
+
+      await manager.softDelete(DadosUsuario, { usuario: { id }, deletedAt: IsNull() });
+      await manager.softDelete(EnderecoUsuario, { usuario: { id }, deletedAt: IsNull() });
+      await manager.softDelete(Usuario, id);
+    });
   }
 }

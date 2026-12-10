@@ -29,6 +29,10 @@ export class EnderecoUsuarioService {
       cidade: dto.cidade,
       estado: dto.estado.toUpperCase(),
       cep: dto.cep,
+      apelido: dto.apelido?.trim() || null,
+      favorito: dto.favorito ?? false,
+      latitude: dto.latitude ?? null,
+      longitude: dto.longitude ?? null,
       usuario: { id: usuarioId } as Usuario,
     });
 
@@ -41,7 +45,7 @@ export class EnderecoUsuarioService {
   async findByUsuarioId(usuarioId: number): Promise<EnderecoUsuario[]> {
     return this.enderecoRepository.find({
       where: { usuario: { id: usuarioId } },
-      order: { id: 'ASC' },
+      order: { favorito: 'DESC', id: 'ASC' },
     });
   }
 
@@ -82,15 +86,20 @@ export class EnderecoUsuarioService {
     if (dto.cidade !== undefined) endereco.cidade = dto.cidade;
     if (dto.estado !== undefined) endereco.estado = dto.estado.toUpperCase();
     if (dto.cep !== undefined) endereco.cep = dto.cep;
+    if (dto.apelido !== undefined) endereco.apelido = dto.apelido?.trim() || null;
+    if (dto.favorito !== undefined) endereco.favorito = dto.favorito;
+    if (dto.latitude !== undefined) endereco.latitude = dto.latitude;
+    if (dto.longitude !== undefined) endereco.longitude = dto.longitude;
 
     return this.enderecoRepository.save(endereco);
   }
 
   /**
-   * Remove um endereço pertencente ao morador autenticado.
+   * Remove logicamente (soft delete) um endereço pertencente ao morador autenticado,
+   * preservando o histórico de pedidos vinculados.
    */
   async remove(id: number, usuarioId: number): Promise<void> {
     const endereco = await this.findOneByOwner(id, usuarioId);
-    await this.enderecoRepository.remove(endereco);
+    await this.enderecoRepository.softRemove(endereco);
   }
 }

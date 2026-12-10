@@ -1,6 +1,7 @@
 import {
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
   JoinColumn,
   ManyToOne,
@@ -60,4 +61,7 @@ export class Pedido {
 
   @OneToMany(() => RecusaPedido, (recusa) => recusa.pedido)
   recusas: RecusaPedido[];
+
+  @DeleteDateColumn({ name: 'deleted_at', nullable: true })
+  deletedAt: Date | null;
 }

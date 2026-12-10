@@ -26,7 +26,6 @@ describe('Segurança, Autenticação e Controle de Acesso (E2E)', () => {
       .post('/usuarios')
       .send({
         nomeCompleto: 'Maria Moradora',
-        nomeUsuario: 'maria.e2e',
         email: 'maria.e2e@recytech.com',
         senha: 'Password@123',
       })
@@ -38,7 +37,6 @@ describe('Segurança, Autenticação e Controle de Acesso (E2E)', () => {
       .post('/usuarios')
       .send({
         nomeCompleto: 'João Morador',
-        nomeUsuario: 'joao.e2e',
         email: 'joao.e2e@recytech.com',
         senha: 'Password@123',
       })
@@ -49,7 +47,6 @@ describe('Segurança, Autenticação e Controle de Acesso (E2E)', () => {
       .post('/catadores')
       .send({
         nomeCompleto: 'Carlos Catador',
-        nomeUsuario: 'carlos.e2e',
         email: 'carlos.e2e@recytech.com',
         senha: 'Password@123',
       })

@@ -32,7 +32,6 @@ describe('Fluxo Completo de Coleta Uber/99 (E2E)', () => {
       .post('/usuarios')
       .send({
         nomeCompleto: 'Ana Moradora',
-        nomeUsuario: 'ana.fluxo',
         email: 'ana.fluxo@recytech.com',
         senha: 'Password@123',
       })
@@ -62,7 +61,6 @@ describe('Fluxo Completo de Coleta Uber/99 (E2E)', () => {
       .post('/catadores')
       .send({
         nomeCompleto: 'Catador Um',
-        nomeUsuario: 'catador1.fluxo',
         email: 'catador1.fluxo@recytech.com',
         senha: 'Password@123',
       })
@@ -72,7 +70,6 @@ describe('Fluxo Completo de Coleta Uber/99 (E2E)', () => {
       .post('/catadores')
       .send({
         nomeCompleto: 'Catador Dois',
-        nomeUsuario: 'catador2.fluxo',
         email: 'catador2.fluxo@recytech.com',
         senha: 'Password@123',
       })

@@ -1,8 +1,12 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
+import { Pedido } from '../pedido/entity/pedido.entity';
+import { RecusaPedido } from '../pedido/entity/recusa-pedido.entity';
+import { StatusPedido } from '../pedido/enums/status-pedido.enum';
+import { VeiculoCatador } from '../veiculo-catador/entity/veiculo.entity';
 import { CreateCatadorDto } from './dto/create-catador.dto';
 import { UpdateCatadorDto } from './dto/update-catador.dto';
 import { Catador } from './entity/catador.entity';
@@ -27,13 +31,6 @@ export class CatadorService {
    * Cadastra um novo Catador e seu registro `DadosCatador` (1:1) em uma única transação.
    */
   async create(dto: CreateCatadorDto) {
-    const usuarioExistente = await this.catadorRepository.findOne({
-      where: { nomeUsuario: dto.nomeUsuario },
-    });
-    if (usuarioExistente) {
-      throw new ConflictException('Este nome de usuário já está em uso.');
-    }
-
     const emailExistente = await this.dadosCatadorRepository.findOne({
       where: { email: dto.email },
     });
@@ -46,7 +43,6 @@ export class CatadorService {
     return this.dataSource.transaction(async (manager) => {
       const novoCatador = manager.create(Catador, {
         nomeCompleto: dto.nomeCompleto,
-        nomeUsuario: dto.nomeUsuario,
         senha: senhaHash,
       });
       const catadorSalvo = await manager.save(Catador, novoCatador);
@@ -60,8 +56,8 @@ export class CatadorService {
       return {
         id: catadorSalvo.id,
         nomeCompleto: catadorSalvo.nomeCompleto,
-        nomeUsuario: catadorSalvo.nomeUsuario,
         email: dadosSalvos.email,
+        avatarUrl: catadorSalvo.avatarUrl ?? null,
       };
     });
   }
@@ -86,7 +82,10 @@ export class CatadorService {
    * Busca leve utilizada pela `JwtStrategy` para validar o token sem lançar `404`.
    */
   async findByIdOrNull(id: number): Promise<Catador | null> {
-    return this.catadorRepository.findOne({ where: { id } });
+    return this.catadorRepository.findOne({
+      where: { id },
+      relations: ['dadosCatador'],
+    });
   }
 
   /**
@@ -115,18 +114,12 @@ export class CatadorService {
       throw new NotFoundException('Catador não encontrado.');
     }
 
-    if (dto.nomeUsuario && dto.nomeUsuario !== catador.nomeUsuario) {
-      const existente = await this.catadorRepository.findOne({
-        where: { nomeUsuario: dto.nomeUsuario },
-      });
-      if (existente && existente.id !== id) {
-        throw new ConflictException('Este nome de usuário já está em uso.');
-      }
-      catador.nomeUsuario = dto.nomeUsuario;
-    }
-
     if (dto.nomeCompleto) {
       catador.nomeCompleto = dto.nomeCompleto;
+    }
+
+    if (dto.avatarUrl !== undefined) {
+      catador.avatarUrl = dto.avatarUrl;
     }
 
     if (dto.senha) {
@@ -154,13 +147,46 @@ export class CatadorService {
   }
 
   /**
-   * Remove a conta do Catador autenticado (dados e veículos são removidos via CASCADE).
+   * Remove logicamente (soft delete) a conta do Catador autenticado,
+   * devolvendo pedidos apenas aceitos para a fila pendente e preservando histórico.
    */
   async remove(id: number): Promise<void> {
     const catador = await this.catadorRepository.findOne({ where: { id } });
     if (!catador) {
       throw new NotFoundException('Catador não encontrado.');
     }
-    await this.catadorRepository.delete(id);
+
+    await this.dataSource.transaction(async (manager) => {
+      const emAndamento = await manager.count(Pedido, {
+        where: {
+          catador: { id },
+          status: In([StatusPedido.A_CAMINHO, StatusPedido.EM_COLETA]),
+        },
+      });
+
+      if (emAndamento > 0) {
+        throw new ConflictException(
+          'Não é possível encerrar a conta enquanto houver uma coleta a caminho ou em andamento.',
+        );
+      }
+
+      await manager
+        .createQueryBuilder()
+        .update(Pedido)
+        .set({
+          status: StatusPedido.PENDENTE,
+          catador: null,
+          aceitoEm: null,
+        })
+        .where('id_catador = :id', { id })
+        .andWhere('status = :status', { status: StatusPedido.ACEITO })
+        .andWhere('deleted_at IS NULL')
+        .execute();
+
+      await manager.softDelete(DadosCatador, { catador: { id }, deletedAt: IsNull() });
+      await manager.softDelete(VeiculoCatador, { catador: { id }, deletedAt: IsNull() });
+      await manager.softDelete(RecusaPedido, { catador: { id }, deletedAt: IsNull() });
+      await manager.softDelete(Catador, id);
+    });
   }
 }

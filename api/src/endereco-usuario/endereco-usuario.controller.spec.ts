@@ -12,7 +12,7 @@ describe('EnderecoUsuarioController', () => {
     update: jest.fn().mockResolvedValue({ id: 1, numero: '20' }),
     remove: jest.fn().mockResolvedValue(undefined),
   };
-  const user = { id: 1, nomeCompleto: 'A', nomeUsuario: 'a', role: Role.USUARIO };
+  const user = { id: 1, nomeCompleto: 'A', role: Role.USUARIO };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({

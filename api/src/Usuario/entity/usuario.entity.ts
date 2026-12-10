@@ -1,5 +1,5 @@
 import { Exclude } from 'class-transformer';
-import { Column, Entity, OneToMany, OneToOne, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, DeleteDateColumn, Entity, OneToMany, OneToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { DadosUsuario } from '../../Dados-Usuario/entity/dados-usuario.entity';
 import { EnderecoUsuario } from '../../endereco-usuario/entity/endereco-usuario.entity';
 import { Pedido } from '../../pedido/entity/pedido.entity';
@@ -16,8 +16,8 @@ export class Usuario {
   @Column()
   nomeCompleto: string;
 
-  @Column({ unique: true })
-  nomeUsuario: string;
+  @Column({ type: 'text', nullable: true })
+  avatarUrl: string | null;
 
   @Exclude()
   @Column({ select: false })
@@ -31,4 +31,7 @@ export class Usuario {
 
   @OneToMany(() => Pedido, (pedido) => pedido.usuario)
   pedidos: Pedido[];
+
+  @DeleteDateColumn({ name: 'deleted_at', nullable: true })
+  deletedAt: Date | null;
 }

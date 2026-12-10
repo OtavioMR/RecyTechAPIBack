@@ -6,13 +6,13 @@ import { UsuarioController } from './usuario.controller';
 describe('UsuarioController', () => {
   let controller: UsuarioController;
   const mockUsuarioService = {
-    create: jest.fn().mockResolvedValue({ id: 1, nomeUsuario: 'maria' }),
-    findOne: jest.fn().mockResolvedValue({ id: 1, nomeUsuario: 'maria' }),
+    create: jest.fn().mockResolvedValue({ id: 1, nomeCompleto: 'Maria' }),
+    findOne: jest.fn().mockResolvedValue({ id: 1, nomeCompleto: 'Maria' }),
     update: jest.fn().mockResolvedValue({ id: 1, nomeCompleto: 'Maria Nova' }),
     remove: jest.fn().mockResolvedValue(undefined),
   };
 
-  const user = { id: 1, nomeCompleto: 'Maria', nomeUsuario: 'maria', role: Role.USUARIO };
+  const user = { id: 1, nomeCompleto: 'Maria', role: Role.USUARIO };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -24,7 +24,7 @@ describe('UsuarioController', () => {
   });
 
   it('deve cadastrar e gerenciar apenas o perfil do usuário autenticado', async () => {
-    await expect(controller.getProfile(user)).resolves.toEqual({ id: 1, nomeUsuario: 'maria' });
+    await expect(controller.getProfile(user)).resolves.toEqual({ id: 1, nomeCompleto: 'Maria' });
     await expect(controller.updateProfile(user, { nomeCompleto: 'Maria Nova' })).resolves.toEqual({
       id: 1,
       nomeCompleto: 'Maria Nova',

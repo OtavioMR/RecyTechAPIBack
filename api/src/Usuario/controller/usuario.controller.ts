@@ -78,17 +78,22 @@ export class UsuarioController {
   }
 
   /**
-   * Exclui permanentemente a conta do morador autenticado.
+   * Encerra logicamente (soft delete) a conta do morador autenticado.
    */
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.USUARIO)
   @Delete('me')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Excluir minha conta de morador' })
-  @ApiResponse({ status: 204, description: 'Conta removida com sucesso.' })
+  @ApiOperation({
+    summary: 'Encerrar minha conta de morador (soft delete)',
+    description:
+      'Desativa logicamente a conta e seus endereços, cancela pedidos pendentes/aceitos e preserva o histórico de coletas.',
+  })
+  @ApiResponse({ status: 204, description: 'Conta encerrada com sucesso.' })
   @ApiResponse({ status: 401, description: 'Não autenticado.' })
   @ApiResponse({ status: 403, description: 'Acesso restrito a moradores.' })
+  @ApiResponse({ status: 409, description: 'Conta possui coleta a caminho ou em andamento.' })
   removeProfile(@CurrentUser() user: AuthenticatedUser) {
     return this.usuarioService.remove(user.id);
   }

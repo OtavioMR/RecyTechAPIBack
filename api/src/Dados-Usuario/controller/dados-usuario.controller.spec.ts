@@ -9,7 +9,7 @@ describe('DadosUsuarioController', () => {
     findByUsuarioId: jest.fn().mockResolvedValue({ id: 1, telefone: '11999990000' }),
     updateDados: jest.fn().mockResolvedValue({ id: 1, telefone: '11988887777' }),
   };
-  const user = { id: 1, nomeCompleto: 'A', nomeUsuario: 'a', role: Role.USUARIO };
+  const user = { id: 1, nomeCompleto: 'A', role: Role.USUARIO };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({

@@ -12,6 +12,7 @@ describe('EnderecoUsuarioService', () => {
     find: jest.fn(),
     findOne: jest.fn(),
     remove: jest.fn(),
+    softRemove: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -51,5 +52,15 @@ describe('EnderecoUsuarioService', () => {
   it('deve lançar NotFoundException quando endereço não existir', async () => {
     mockRepo.findOne.mockResolvedValue(null);
     await expect(service.findOneByOwner(999, 1)).rejects.toThrow(NotFoundException);
+  });
+
+  it('deve realizar soft delete ao remover endereço do morador', async () => {
+    const endereco = { id: 2, usuario: { id: 7 } };
+    mockRepo.findOne.mockResolvedValue(endereco);
+
+    await service.remove(2, 7);
+
+    expect(mockRepo.softRemove).toHaveBeenCalledWith(endereco);
+    expect(mockRepo.remove).not.toHaveBeenCalled();
   });
 });

@@ -8,9 +8,9 @@ import { Role } from '../enums/role.enum';
 export interface AuthenticatedUser {
   id: number;
   nomeCompleto: string;
-  nomeUsuario: string;
   role: Role;
   email?: string;
+  avatarUrl?: string | null;
   adminNivel?: AdminLevel;
   permissoes?: AdminPermission[];
 }

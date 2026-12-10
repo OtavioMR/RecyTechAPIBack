@@ -10,12 +10,6 @@ export class AdminUpdateUsuarioDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsString()
-  @MinLength(3)
-  nomeUsuario?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
   @IsEmail()
   email?: string;
 

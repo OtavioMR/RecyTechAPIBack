@@ -43,7 +43,6 @@ describe('AuthService', () => {
       usuario: {
         id: 10,
         nomeCompleto: 'Maria',
-        nomeUsuario: 'maria',
         senha: 'hash',
       },
     });
@@ -63,7 +62,6 @@ describe('AuthService', () => {
       catador: {
         id: 42,
         nomeCompleto: 'Carlos',
-        nomeUsuario: 'carlos',
         senha: 'hash',
       },
     });

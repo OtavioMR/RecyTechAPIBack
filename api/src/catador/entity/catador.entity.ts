@@ -1,5 +1,5 @@
 import { Exclude } from 'class-transformer';
-import { Column, Entity, OneToMany, OneToOne, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, DeleteDateColumn, Entity, OneToMany, OneToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { DadosCatador } from '../../dados-catador/entity/dados-catador.entity';
 import { Pedido } from '../../pedido/entity/pedido.entity';
 import { VeiculoCatador } from '../../veiculo-catador/entity/veiculo.entity';
@@ -16,8 +16,8 @@ export class Catador {
   @Column()
   nomeCompleto: string;
 
-  @Column({ unique: true })
-  nomeUsuario: string;
+  @Column({ type: 'text', nullable: true })
+  avatarUrl: string | null;
 
   @Exclude()
   @Column({ select: false })
@@ -31,4 +31,7 @@ export class Catador {
 
   @OneToMany(() => Pedido, (pedido) => pedido.catador)
   pedidos: Pedido[];
+
+  @DeleteDateColumn({ name: 'deleted_at', nullable: true })
+  deletedAt: Date | null;
 }

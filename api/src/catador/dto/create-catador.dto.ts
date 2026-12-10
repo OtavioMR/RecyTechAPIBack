@@ -11,13 +11,6 @@ export class CreateCatadorDto {
   @MaxLength(120)
   nomeCompleto: string;
 
-  @ApiProperty({ example: 'carlos.catador', description: 'Nome de usuário único' })
-  @IsString()
-  @IsNotEmpty({ message: 'O nome de usuário é obrigatório.' })
-  @MinLength(3)
-  @MaxLength(50)
-  nomeUsuario: string;
-
   @ApiProperty({ example: 'carlos.catador@recytech.com', description: 'E-mail único para login' })
   @IsEmail({}, { message: 'Informe um e-mail válido.' })
   @IsNotEmpty({ message: 'O e-mail é obrigatório.' })

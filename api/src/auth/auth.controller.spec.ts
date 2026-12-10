@@ -33,7 +33,7 @@ describe('AuthController', () => {
       controller.loginAdmin({ email: 'admin@recytech.com', senha: '123' }),
     ).resolves.toEqual({ access_token: 'a-token' });
 
-    const user = { id: 1, nomeCompleto: 'A', nomeUsuario: 'a', role: Role.USUARIO };
+    const user = { id: 1, nomeCompleto: 'A', role: Role.USUARIO };
     expect(controller.me(user)).toEqual(user);
   });
 });

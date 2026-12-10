@@ -12,6 +12,7 @@ describe('VeiculoCatadorService', () => {
     create: jest.fn((data) => data),
     save: jest.fn(async (e) => ({ id: 1, ...e })),
     remove: jest.fn(),
+    softRemove: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -42,5 +43,15 @@ describe('VeiculoCatadorService', () => {
   it('deve bloquear acesso a veículo de outro catador', async () => {
     mockRepo.findOne.mockResolvedValue({ id: 10, catador: { id: 99 } });
     await expect(service.findOneByOwner(10, 3)).rejects.toThrow(ForbiddenException);
+  });
+
+  it('deve realizar soft delete ao remover veículo do catador', async () => {
+    const veiculo = { id: 10, catador: { id: 3 } };
+    mockRepo.findOne.mockResolvedValue(veiculo);
+
+    await service.remove(10, 3);
+
+    expect(mockRepo.softRemove).toHaveBeenCalledWith(veiculo);
+    expect(mockRepo.remove).not.toHaveBeenCalled();
   });
 });

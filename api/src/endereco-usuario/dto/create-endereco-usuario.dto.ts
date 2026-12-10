@@ -1,5 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Length,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
 /**
  * DTO validado para cadastro de endereço de coleta do Morador.
@@ -44,4 +55,29 @@ export class CreateEnderecoUsuarioDto {
   @IsString()
   @Matches(/^\d{5}-?\d{3}$/, { message: 'CEP inválido. Use o formato 00000-000 ou 00000000.' })
   cep: string;
+
+  @ApiPropertyOptional({ example: 'Casa', description: 'Apelido curto para identificação rápida' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  apelido?: string;
+
+  @ApiPropertyOptional({ example: true, description: 'Marca este endereço como favorito' })
+  @IsOptional()
+  @IsBoolean()
+  favorito?: boolean;
+
+  @ApiPropertyOptional({ example: -23.55052, description: 'Latitude do local de coleta' })
+  @IsOptional()
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude?: number;
+
+  @ApiPropertyOptional({ example: -46.633308, description: 'Longitude do local de coleta' })
+  @IsOptional()
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude?: number;
 }

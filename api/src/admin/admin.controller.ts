@@ -73,17 +73,25 @@ export class AdminController {
   @RequirePermissions(AdminPermission.USUARIOS_VER)
   @Get('usuarios')
   @ApiQuery({ name: 'busca', required: false })
+  @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar todos os moradores cadastrados' })
-  listUsuarios(@Query('busca') busca?: string) {
-    return this.adminService.listUsuarios(busca);
+  listUsuarios(
+    @Query('busca') busca?: string,
+    @Query('incluirRemovidos') incluirRemovidos?: string,
+  ) {
+    return this.adminService.listUsuarios(busca, incluirRemovidos === 'true');
   }
 
   @RequirePermissions(AdminPermission.USUARIOS_VER)
   @Get('usuarios/:id')
   @ApiParam({ name: 'id', type: Number })
+  @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Consultar detalhes completos de um morador' })
-  getUsuario(@Param('id', ParseIntPipe) id: number) {
-    return this.adminService.getUsuario(id);
+  getUsuario(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('incluirRemovidos') incluirRemovidos?: string,
+  ) {
+    return this.adminService.getUsuario(id, incluirRemovidos === 'true');
   }
 
   @RequirePermissions(AdminPermission.USUARIOS_GERENCIAR)
@@ -98,32 +106,68 @@ export class AdminController {
   @Delete('usuarios/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiParam({ name: 'id', type: Number })
-  @ApiOperation({ summary: 'Remover um morador' })
+  @ApiOperation({ summary: 'Remover logicamente (soft delete) um morador' })
   removeUsuario(@Param('id', ParseIntPipe) id: number) {
     return this.adminService.removeUsuario(id);
   }
 
+  @RequirePermissions(AdminPermission.USUARIOS_GERENCIAR)
+  @Post('usuarios/:id/restaurar')
+  @HttpCode(HttpStatus.OK)
+  @ApiParam({ name: 'id', type: Number })
+  @ApiOperation({ summary: 'Restaurar um morador removido logicamente' })
+  restaurarUsuario(@Param('id', ParseIntPipe) id: number) {
+    return this.adminService.restaurarUsuario(id);
+  }
+
   @RequirePermissions(AdminPermission.USUARIOS_VER)
   @Get('enderecos')
+  @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar todos os endereços cadastrados' })
-  listEnderecos() {
-    return this.adminService.listEnderecos();
+  listEnderecos(@Query('incluirRemovidos') incluirRemovidos?: string) {
+    return this.adminService.listEnderecos(incluirRemovidos === 'true');
+  }
+
+  @RequirePermissions(AdminPermission.USUARIOS_GERENCIAR)
+  @Delete('enderecos/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiParam({ name: 'id', type: Number })
+  @ApiOperation({ summary: 'Remover logicamente (soft delete) um endereço' })
+  removeEndereco(@Param('id', ParseIntPipe) id: number) {
+    return this.adminService.removeEndereco(id);
+  }
+
+  @RequirePermissions(AdminPermission.USUARIOS_GERENCIAR)
+  @Post('enderecos/:id/restaurar')
+  @HttpCode(HttpStatus.OK)
+  @ApiParam({ name: 'id', type: Number })
+  @ApiOperation({ summary: 'Restaurar um endereço removido logicamente' })
+  restaurarEndereco(@Param('id', ParseIntPipe) id: number) {
+    return this.adminService.restaurarEndereco(id);
   }
 
   @RequirePermissions(AdminPermission.CATADORES_VER)
   @Get('catadores')
   @ApiQuery({ name: 'busca', required: false })
+  @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar todos os catadores parceiros' })
-  listCatadores(@Query('busca') busca?: string) {
-    return this.adminService.listCatadores(busca);
+  listCatadores(
+    @Query('busca') busca?: string,
+    @Query('incluirRemovidos') incluirRemovidos?: string,
+  ) {
+    return this.adminService.listCatadores(busca, incluirRemovidos === 'true');
   }
 
   @RequirePermissions(AdminPermission.CATADORES_VER)
   @Get('catadores/:id')
   @ApiParam({ name: 'id', type: Number })
+  @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Consultar detalhes completos de um catador' })
-  getCatador(@Param('id', ParseIntPipe) id: number) {
-    return this.adminService.getCatador(id);
+  getCatador(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('incluirRemovidos') incluirRemovidos?: string,
+  ) {
+    return this.adminService.getCatador(id, incluirRemovidos === 'true');
   }
 
   @RequirePermissions(AdminPermission.CATADORES_GERENCIAR)
@@ -138,32 +182,68 @@ export class AdminController {
   @Delete('catadores/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiParam({ name: 'id', type: Number })
-  @ApiOperation({ summary: 'Remover um catador' })
+  @ApiOperation({ summary: 'Remover logicamente (soft delete) um catador' })
   removeCatador(@Param('id', ParseIntPipe) id: number) {
     return this.adminService.removeCatador(id);
   }
 
+  @RequirePermissions(AdminPermission.CATADORES_GERENCIAR)
+  @Post('catadores/:id/restaurar')
+  @HttpCode(HttpStatus.OK)
+  @ApiParam({ name: 'id', type: Number })
+  @ApiOperation({ summary: 'Restaurar um catador removido logicamente' })
+  restaurarCatador(@Param('id', ParseIntPipe) id: number) {
+    return this.adminService.restaurarCatador(id);
+  }
+
   @RequirePermissions(AdminPermission.CATADORES_VER)
   @Get('veiculos')
+  @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar todos os veículos cadastrados' })
-  listVeiculos() {
-    return this.adminService.listVeiculos();
+  listVeiculos(@Query('incluirRemovidos') incluirRemovidos?: string) {
+    return this.adminService.listVeiculos(incluirRemovidos === 'true');
+  }
+
+  @RequirePermissions(AdminPermission.CATADORES_GERENCIAR)
+  @Delete('veiculos/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiParam({ name: 'id', type: Number })
+  @ApiOperation({ summary: 'Remover logicamente (soft delete) um veículo' })
+  removeVeiculo(@Param('id', ParseIntPipe) id: number) {
+    return this.adminService.removeVeiculo(id);
+  }
+
+  @RequirePermissions(AdminPermission.CATADORES_GERENCIAR)
+  @Post('veiculos/:id/restaurar')
+  @HttpCode(HttpStatus.OK)
+  @ApiParam({ name: 'id', type: Number })
+  @ApiOperation({ summary: 'Restaurar um veículo removido logicamente' })
+  restaurarVeiculo(@Param('id', ParseIntPipe) id: number) {
+    return this.adminService.restaurarVeiculo(id);
   }
 
   @RequirePermissions(AdminPermission.PEDIDOS_VER)
   @Get('pedidos')
   @ApiQuery({ name: 'status', required: false, enum: StatusPedido })
+  @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar todas as coletas / chamadas da plataforma' })
-  listPedidos(@Query('status') status?: StatusPedido) {
-    return this.adminService.listPedidos(status);
+  listPedidos(
+    @Query('status') status?: StatusPedido,
+    @Query('incluirRemovidos') incluirRemovidos?: string,
+  ) {
+    return this.adminService.listPedidos(status, incluirRemovidos === 'true');
   }
 
   @RequirePermissions(AdminPermission.PEDIDOS_VER)
   @Get('pedidos/:id')
   @ApiParam({ name: 'id', type: Number })
+  @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Consultar detalhes completos de uma coleta' })
-  getPedido(@Param('id', ParseIntPipe) id: number) {
-    return this.adminService.getPedido(id);
+  getPedido(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('incluirRemovidos') incluirRemovidos?: string,
+  ) {
+    return this.adminService.getPedido(id, incluirRemovidos === 'true');
   }
 
   @RequirePermissions(AdminPermission.PEDIDOS_GERENCIAR)
@@ -177,11 +257,30 @@ export class AdminController {
     return this.adminService.updatePedidoStatus(id, dto);
   }
 
+  @RequirePermissions(AdminPermission.PEDIDOS_GERENCIAR)
+  @Delete('pedidos/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiParam({ name: 'id', type: Number })
+  @ApiOperation({ summary: 'Remover logicamente (soft delete) uma coleta' })
+  removePedido(@Param('id', ParseIntPipe) id: number) {
+    return this.adminService.removePedido(id);
+  }
+
+  @RequirePermissions(AdminPermission.PEDIDOS_GERENCIAR)
+  @Post('pedidos/:id/restaurar')
+  @HttpCode(HttpStatus.OK)
+  @ApiParam({ name: 'id', type: Number })
+  @ApiOperation({ summary: 'Restaurar uma coleta removida logicamente' })
+  restaurarPedido(@Param('id', ParseIntPipe) id: number) {
+    return this.adminService.restaurarPedido(id);
+  }
+
   @RequirePermissions(AdminPermission.TIPOS_LIXO_VER)
   @Get('tipos-lixo')
+  @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar todas as categorias de lixo reciclável (ativas e inativas)' })
-  listTiposLixo() {
-    return this.adminService.listTiposLixo();
+  listTiposLixo(@Query('incluirRemovidos') incluirRemovidos?: string) {
+    return this.adminService.listTiposLixo(incluirRemovidos === 'true');
   }
 
   @RequirePermissions(AdminPermission.TIPOS_LIXO_GERENCIAR)
@@ -203,16 +302,26 @@ export class AdminController {
   @Delete('tipos-lixo/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiParam({ name: 'id', type: Number })
-  @ApiOperation({ summary: 'Remover categoria de lixo' })
+  @ApiOperation({ summary: 'Remover logicamente (soft delete) categoria de lixo' })
   removeTipoLixo(@Param('id', ParseIntPipe) id: number) {
     return this.adminService.removeTipoLixo(id);
   }
 
+  @RequirePermissions(AdminPermission.TIPOS_LIXO_GERENCIAR)
+  @Post('tipos-lixo/:id/restaurar')
+  @HttpCode(HttpStatus.OK)
+  @ApiParam({ name: 'id', type: Number })
+  @ApiOperation({ summary: 'Restaurar categoria de lixo removida logicamente' })
+  restaurarTipoLixo(@Param('id', ParseIntPipe) id: number) {
+    return this.adminService.restaurarTipoLixo(id);
+  }
+
   @RequirePermissions(AdminPermission.ADMINS_VER)
   @Get('administradores')
+  @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar equipe de administradores e suas permissões' })
-  listAdmins() {
-    return this.adminService.listAdmins();
+  listAdmins(@Query('incluirRemovidos') incluirRemovidos?: string) {
+    return this.adminService.listAdmins(incluirRemovidos === 'true');
   }
 
   @RequirePermissions(AdminPermission.ADMINS_GERENCIAR)
@@ -240,8 +349,17 @@ export class AdminController {
   @Delete('administradores/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiParam({ name: 'id', type: Number })
-  @ApiOperation({ summary: 'Remover administrador subordinado' })
+  @ApiOperation({ summary: 'Remover logicamente (soft delete) administrador subordinado' })
   removeAdmin(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
     return this.adminService.removeAdmin(id, user);
+  }
+
+  @RequirePermissions(AdminPermission.ADMINS_GERENCIAR)
+  @Post('administradores/:id/restaurar')
+  @HttpCode(HttpStatus.OK)
+  @ApiParam({ name: 'id', type: Number })
+  @ApiOperation({ summary: 'Restaurar administrador subordinado removido logicamente' })
+  restaurarAdmin(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
+    return this.adminService.restaurarAdmin(id, user);
   }
 }
