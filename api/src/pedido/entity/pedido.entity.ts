@@ -32,6 +32,12 @@ export class Pedido {
   @Column({ type: 'varchar', length: 300, nullable: true })
   motivoCancelamento: string | null;
 
+  @Column({ name: 'raio_atual_km', type: 'double precision', default: 6 })
+  raioAtualKm: number;
+
+  @Column({ name: 'ultima_expansao_em', type: 'timestamp', nullable: true })
+  ultimaExpansaoEm: Date | null;
+
   @CreateDateColumn()
   criadoEm: Date;
 

@@ -16,6 +16,7 @@ import { TipoLixoModule } from './tipo-lixo/tipo-lixo.module';
 import { PedidoModule } from './pedido/pedido.module';
 import { ItemPedidoModule } from './item-pedido/item-pedido.module';
 import { AdminModule } from './admin/admin.module';
+import { RealtimeModule } from './realtime/realtime.module';
 
 /**
  * Valida que todas as variáveis de ambiente obrigatórias estão presentes antes de subir a aplicação.
@@ -87,6 +88,7 @@ function validateEnv(config: Record<string, unknown>): Record<string, unknown> {
     PedidoModule,
     ItemPedidoModule,
     AdminModule,
+    RealtimeModule,
   ],
   controllers: [AppController],
   providers: [

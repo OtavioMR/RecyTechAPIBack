@@ -9,6 +9,7 @@ import { StatusPedido } from '../pedido/enums/status-pedido.enum';
 import { VeiculoCatador } from '../veiculo-catador/entity/veiculo.entity';
 import { CreateCatadorDto } from './dto/create-catador.dto';
 import { UpdateCatadorDto } from './dto/update-catador.dto';
+import { UpdateLocalizacaoCatadorDto } from './dto/update-localizacao-catador.dto';
 import { Catador } from './entity/catador.entity';
 
 const SALT_ROUNDS = 12;
@@ -144,6 +145,31 @@ export class CatadorService {
     });
 
     return this.findOne(id);
+  }
+
+  /**
+   * Atualiza a última localização conhecida do Catador (GPS ou IP).
+   */
+  async atualizarLocalizacao(id: number, dto: UpdateLocalizacaoCatadorDto) {
+    const agora = new Date();
+    const fonte = dto.fonte ?? 'gps';
+    const result = await this.catadorRepository.update(id, {
+      latitude: dto.latitude,
+      longitude: dto.longitude,
+      localizacaoFonte: fonte,
+      localizacaoAtualizadaEm: agora,
+    });
+
+    if (!result.affected) {
+      throw new NotFoundException('Catador não encontrado.');
+    }
+
+    return {
+      latitude: dto.latitude,
+      longitude: dto.longitude,
+      localizacaoFonte: fonte,
+      localizacaoAtualizadaEm: agora,
+    };
   }
 
   /**

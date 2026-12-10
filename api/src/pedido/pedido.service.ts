@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, IsNull, Repository } from 'typeorm';
@@ -13,6 +14,8 @@ import { Catador } from '../catador/entity/catador.entity';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { EnderecoUsuario } from '../endereco-usuario/entity/endereco-usuario.entity';
 import { ItemPedido } from '../item-pedido/entity/itemPedido.entity';
+import { DespachoService } from '../realtime/despacho.service';
+import { calculateDistanceKm, getDispatchConfig } from '../realtime/geo.util';
 import { TipoLixo } from '../tipo-lixo/entity/tipoLixo.entity';
 import { Usuario } from '../Usuario/entity/usuario.entity';
 import { VeiculoCatador } from '../veiculo-catador/entity/veiculo.entity';
@@ -44,7 +47,11 @@ export class PedidoService {
     private readonly dadosCatadorRepository: Repository<DadosCatador>,
     @InjectRepository(VeiculoCatador)
     private readonly veiculoRepository: Repository<VeiculoCatador>,
+    @InjectRepository(Catador)
+    private readonly catadorRepository: Repository<Catador>,
     private readonly dataSource: DataSource,
+    @Optional()
+    private readonly despachoService?: DespachoService,
   ) {}
 
   /**
@@ -82,10 +89,14 @@ export class PedidoService {
 
     const mapaTipos = new Map(tiposEncontrados.map((t) => [t.id, t]));
 
+    const { wave1Km } = getDispatchConfig();
+
     const pedidoId = await this.dataSource.transaction(async (manager) => {
       const novoPedido = manager.create(Pedido, {
         status: StatusPedido.PENDENTE,
         observacao: dto.observacao ?? null,
+        raioAtualKm: wave1Km,
+        ultimaExpansaoEm: null,
         usuario: { id: usuarioId } as Usuario,
         endereco,
       });
@@ -104,7 +115,9 @@ export class PedidoService {
       return pedidoSalvo.id;
     });
 
-    return this.findByIdInternal(pedidoId);
+    const pedido = await this.findByIdInternal(pedidoId);
+    void this.despachoService?.despacharNovoPedido(pedido).catch(() => undefined);
+    return pedido;
   }
 
   /**
@@ -135,32 +148,78 @@ export class PedidoService {
   }
 
   /**
-   * Lista pedidos `pendente` disponíveis para o Catador, ocultando os que ele já recusou.
+   * Lista pedidos `pendente` disponíveis para o Catador dentro do raio atual de despacho,
+   * ocultando os que ele já recusou e ordenando do mais próximo para o mais distante.
    */
-  async findDisponiveisParaCatador(catadorId: number): Promise<Pedido[]> {
-    return this.pedidoRepository
-      .createQueryBuilder('pedido')
-      .withDeleted()
-      .leftJoinAndSelect('pedido.usuario', 'usuario')
-      .leftJoinAndSelect('pedido.endereco', 'endereco')
-      .leftJoinAndSelect('pedido.itens', 'itens')
-      .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo')
-      .where('pedido.deletedAt IS NULL')
-      .andWhere('pedido.status = :status', { status: StatusPedido.PENDENTE })
-      .andWhere('usuario.deletedAt IS NULL')
-      .andWhere((qb) => {
-        const subQuery = qb
-          .subQuery()
-          .select('recusa.id_pedido')
-          .from(RecusaPedido, 'recusa')
-          .where('recusa.id_catador = :catadorId')
-          .andWhere('recusa.deleted_at IS NULL')
-          .getQuery();
-        return `pedido.id NOT IN ${subQuery}`;
-      })
-      .setParameter('catadorId', catadorId)
-      .orderBy('pedido.criadoEm', 'ASC')
-      .getMany();
+  async findDisponiveisParaCatador(
+    catadorId: number,
+  ): Promise<Array<Pedido & { distanciaKm: number | null }>> {
+    const [catador, pedidos] = await Promise.all([
+      this.catadorRepository.findOne({
+        where: { id: catadorId },
+        select: ['id', 'latitude', 'longitude'],
+      }),
+      this.pedidoRepository
+        .createQueryBuilder('pedido')
+        .withDeleted()
+        .leftJoinAndSelect('pedido.usuario', 'usuario')
+        .leftJoinAndSelect('pedido.endereco', 'endereco')
+        .leftJoinAndSelect('pedido.itens', 'itens')
+        .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo')
+        .where('pedido.deletedAt IS NULL')
+        .andWhere('pedido.status = :status', { status: StatusPedido.PENDENTE })
+        .andWhere('usuario.deletedAt IS NULL')
+        .andWhere((qb) => {
+          const subQuery = qb
+            .subQuery()
+            .select('recusa.id_pedido')
+            .from(RecusaPedido, 'recusa')
+            .where('recusa.id_catador = :catadorId')
+            .andWhere('recusa.deleted_at IS NULL')
+            .getQuery();
+          return `pedido.id NOT IN ${subQuery}`;
+        })
+        .setParameter('catadorId', catadorId)
+        .orderBy('pedido.criadoEm', 'ASC')
+        .getMany(),
+    ]);
+
+    const catLat = catador?.latitude ?? null;
+    const catLng = catador?.longitude ?? null;
+    const { wave1Km } = getDispatchConfig();
+
+    const resultados: Array<Pedido & { distanciaKm: number | null }> = [];
+
+    for (const pedido of pedidos) {
+      const endLat = pedido.endereco?.latitude ?? null;
+      const endLng = pedido.endereco?.longitude ?? null;
+
+      if (catLat != null && catLng != null && endLat != null && endLng != null) {
+        const distanciaKm = calculateDistanceKm(catLat, catLng, endLat, endLng);
+        const raioMax = pedido.raioAtualKm ?? wave1Km;
+        if (distanciaKm > raioMax) {
+          continue;
+        }
+        resultados.push(Object.assign(pedido, { distanciaKm }));
+      } else {
+        resultados.push(Object.assign(pedido, { distanciaKm: null }));
+      }
+    }
+
+    resultados.sort((a, b) => {
+      if (a.distanciaKm != null && b.distanciaKm != null) {
+        if (a.distanciaKm !== b.distanciaKm) {
+          return a.distanciaKm - b.distanciaKm;
+        }
+      } else if (a.distanciaKm != null) {
+        return -1;
+      } else if (b.distanciaKm != null) {
+        return 1;
+      }
+      return new Date(a.criadoEm).getTime() - new Date(b.criadoEm).getTime();
+    });
+
+    return resultados;
   }
 
   /**
@@ -210,6 +269,20 @@ export class PedidoService {
     }
 
     await this.dataSource.transaction(async (manager) => {
+      const coletaAtiva = await manager.findOne(Pedido, {
+        where: {
+          catador: { id: catadorId },
+          status: In([StatusPedido.ACEITO, StatusPedido.A_CAMINHO, StatusPedido.EM_COLETA]),
+          deletedAt: IsNull(),
+        },
+      });
+
+      if (coletaAtiva) {
+        throw new ConflictException(
+          'Você já possui uma coleta em andamento. Conclua ou finalize a atual antes de aceitar outra.',
+        );
+      }
+
       // Lock pessimista apenas na linha da tabela `pedidos` (sem LEFT JOINs, exigência do PostgreSQL)
       const pedido = await manager
         .createQueryBuilder(Pedido, 'pedido')
@@ -239,7 +312,9 @@ export class PedidoService {
         .execute();
     });
 
-    return this.findByIdInternal(id);
+    const pedidoAtualizado = await this.findByIdInternal(id);
+    this.despachoService?.notificarPedidoAceito(pedidoAtualizado, catadorId);
+    return pedidoAtualizado;
   }
 
   /**
@@ -307,6 +382,7 @@ export class PedidoService {
     }
 
     if (statusAtual === StatusPedido.ACEITO && novoStatus === StatusPedido.PENDENTE) {
+      const { wave1Km } = getDispatchConfig();
       // Desistência: libera a vaga para outros catadores e registra recusa para este catador
       await this.dataSource.transaction(async (manager) => {
         await manager
@@ -316,6 +392,8 @@ export class PedidoService {
             status: StatusPedido.PENDENTE,
             catador: null,
             aceitoEm: null,
+            raioAtualKm: wave1Km,
+            ultimaExpansaoEm: null,
           })
           .where('id = :id', { id })
           .execute();
@@ -332,7 +410,9 @@ export class PedidoService {
         }
       });
 
-      return this.findByIdInternal(id);
+      const pedidoDevolvido = await this.findByIdInternal(id);
+      void this.despachoService?.notificarDesistenciaCatador(pedidoDevolvido).catch(() => undefined);
+      return pedidoDevolvido;
     }
 
     pedido.status = novoStatus;
@@ -344,7 +424,22 @@ export class PedidoService {
     }
 
     await this.pedidoRepository.save(pedido);
-    return this.findByIdInternal(id);
+    const pedidoAtualizado = await this.findByIdInternal(id);
+
+    const eventoMap: Partial<
+      Record<StatusPedido, 'a_caminho' | 'em_coleta' | 'concluido' | 'cancelado_catador'>
+    > = {
+      [StatusPedido.A_CAMINHO]: 'a_caminho',
+      [StatusPedido.EM_COLETA]: 'em_coleta',
+      [StatusPedido.CONCLUIDO]: 'concluido',
+      [StatusPedido.CANCELADO]: 'cancelado_catador',
+    };
+    const evento = eventoMap[novoStatus];
+    if (evento) {
+      this.despachoService?.notificarStatusAtualizado(pedidoAtualizado, evento);
+    }
+
+    return pedidoAtualizado;
   }
 
   /**
@@ -370,12 +465,16 @@ export class PedidoService {
       );
     }
 
+    const catadorAnteriorId = pedido.catador?.id ?? null;
+
     pedido.status = StatusPedido.CANCELADO;
     pedido.canceladoEm = new Date();
     pedido.motivoCancelamento = dto.motivoCancelamento ?? null;
 
     await this.pedidoRepository.save(pedido);
-    return this.findByIdInternal(id);
+    const pedidoAtualizado = await this.findByIdInternal(id);
+    this.despachoService?.notificarCancelamentoMorador(pedidoAtualizado, catadorAnteriorId);
+    return pedidoAtualizado;
   }
 
   /**

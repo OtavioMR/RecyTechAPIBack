@@ -6,6 +6,7 @@ import {
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { Catador } from '../catador/entity/catador.entity';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { EnderecoUsuario } from '../endereco-usuario/entity/endereco-usuario.entity';
 import { QuantidadeItem } from '../item-pedido/enums/quantidade-item.enum';
@@ -19,12 +20,17 @@ import { PedidoService } from './pedido.service';
 describe('PedidoService', () => {
   let service: PedidoService;
 
-  const mockPedidoRepo = { findOne: jest.fn(), save: jest.fn() };
+  const mockPedidoRepo = {
+    findOne: jest.fn(),
+    save: jest.fn(),
+    createQueryBuilder: jest.fn(),
+  };
   const mockRecusaRepo = { findOne: jest.fn(), create: jest.fn((d) => d), save: jest.fn() };
   const mockEnderecoRepo = { findOne: jest.fn() };
   const mockTipoLixoRepo = { find: jest.fn() };
   const mockDadosCatadorRepo = { findOne: jest.fn() };
   const mockVeiculoRepo = { count: jest.fn() };
+  const mockCatadorRepo = { findOne: jest.fn() };
 
   const mockLockQb = {
     setLock: jest.fn().mockReturnThis(),
@@ -58,6 +64,7 @@ describe('PedidoService', () => {
         { provide: getRepositoryToken(TipoLixo), useValue: mockTipoLixoRepo },
         { provide: getRepositoryToken(DadosCatador), useValue: mockDadosCatadorRepo },
         { provide: getRepositoryToken(VeiculoCatador), useValue: mockVeiculoRepo },
+        { provide: getRepositoryToken(Catador), useValue: mockCatadorRepo },
         { provide: DataSource, useValue: mockDataSource },
       ],
     }).compile();
@@ -121,5 +128,55 @@ describe('PedidoService', () => {
     await expect(
       service.atualizarStatusPorCatador(10, { status: StatusPedido.CONCLUIDO }, 5),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('deve impedir que catador aceite uma segunda coleta enquanto já tem uma ativa', async () => {
+    mockDadosCatadorRepo.findOne.mockResolvedValue({ id: 1, telefone: '11999990000' });
+    mockVeiculoRepo.count.mockResolvedValue(1);
+    mockManager.findOne.mockResolvedValue({ id: 99, status: StatusPedido.ACEITO });
+
+    await expect(service.aceitar(10, 5)).rejects.toThrow(ConflictException);
+  });
+
+  it('deve filtrar pedidos fora do raioAtualKm e ordenar disponíveis por distância crescente', async () => {
+    mockCatadorRepo.findOne.mockResolvedValue({
+      id: 5,
+      latitude: -23.55052,
+      longitude: -46.633308,
+    });
+
+    const pedidoLonge = {
+      id: 1,
+      criadoEm: new Date('2026-12-10T10:00:00Z'),
+      raioAtualKm: 6,
+      endereco: { latitude: -23.7, longitude: -46.8 }, // > 20 km
+    };
+    const pedidoMedio = {
+      id: 2,
+      criadoEm: new Date('2026-12-10T10:01:00Z'),
+      raioAtualKm: 6,
+      endereco: { latitude: -23.57, longitude: -46.65 }, // ~2.7 km
+    };
+    const pedidoPerto = {
+      id: 3,
+      criadoEm: new Date('2026-12-10T10:02:00Z'),
+      raioAtualKm: 6,
+      endereco: { latitude: -23.552, longitude: -46.634 }, // ~0.18 km
+    };
+
+    const qbMock = {
+      withDeleted: jest.fn().mockReturnThis(),
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      setParameter: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([pedidoLonge, pedidoMedio, pedidoPerto]),
+    };
+    mockPedidoRepo.createQueryBuilder.mockReturnValue(qbMock);
+
+    const disponiveis = await service.findDisponiveisParaCatador(5);
+    expect(disponiveis.map((p) => p.id)).toEqual([3, 2]);
+    expect(disponiveis[0].distanciaKm).toBeLessThan(disponiveis[1].distanciaKm!);
   });
 });

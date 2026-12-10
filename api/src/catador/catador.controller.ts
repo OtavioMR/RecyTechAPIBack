@@ -19,6 +19,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CatadorService } from './catador.service';
 import { CreateCatadorDto } from './dto/create-catador.dto';
 import { UpdateCatadorDto } from './dto/update-catador.dto';
+import { UpdateLocalizacaoCatadorDto } from './dto/update-localizacao-catador.dto';
 
 /**
  * Controller de Catadores.
@@ -62,6 +63,22 @@ export class CatadorController {
   @ApiResponse({ status: 409, description: 'E-mail ou nome de usuário já em uso.' })
   updateProfile(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateCatadorDto) {
     return this.catadorService.update(user.id, dto);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.CATADOR)
+  @Patch('me/localizacao')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Atualizar localização atual do catador',
+    description: 'Recebe coordenadas GPS ou aproximadas por IP para despacho por proximidade.',
+  })
+  @ApiResponse({ status: 200, description: 'Localização atualizada com sucesso.' })
+  updateLocalizacao(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpdateLocalizacaoCatadorDto,
+  ) {
+    return this.catadorService.atualizarLocalizacao(user.id, dto);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
