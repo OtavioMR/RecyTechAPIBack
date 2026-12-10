@@ -1,4 +1,19 @@
-export class UpdateDadosCatadorDto{
-    cpf?: string;
-    telefone?: string;
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+
+/**
+ * Dados de contato editáveis pelo Catador autenticado (telefone obrigatório para aceitar coletas).
+ */
+export class UpdateDadosCatadorDto {
+  @ApiPropertyOptional({ example: '(11) 99999-8888', description: 'Telefone de contato do catador' })
+  @IsOptional()
+  @IsString()
+  @MinLength(8, { message: 'O telefone deve ter pelo menos 8 caracteres.' })
+  @MaxLength(20)
+  telefone?: string;
+
+  @ApiPropertyOptional({ example: 'carlos.contato@recytech.com', description: 'Novo e-mail de contato' })
+  @IsOptional()
+  @IsEmail({}, { message: 'Informe um e-mail válido.' })
+  email?: string;
 }

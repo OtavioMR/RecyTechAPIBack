@@ -1,9 +1,9 @@
 import { Module } from '@nestjs/common';
-import { CatadorController } from './catador.controller';
-import { CatadorService } from './catador.service';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
+import { CatadorController } from './catador.controller';
 import { Catador } from './entity/catador.entity';
-import { DadosCatador } from 'src/dados-catador/entity/dados-catador.entity';
+import { CatadorService } from './catador.service';
 
 @Module({
   imports: [TypeOrmModule.forFeature([Catador, DadosCatador])],

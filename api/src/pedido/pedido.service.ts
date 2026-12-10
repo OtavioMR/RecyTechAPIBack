@@ -1,4 +1,390 @@
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, In, Repository } from 'typeorm';
+import { Role } from '../auth/enums/role.enum';
+import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { Catador } from '../catador/entity/catador.entity';
+import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
+import { EnderecoUsuario } from '../endereco-usuario/entity/endereco-usuario.entity';
+import { ItemPedido } from '../item-pedido/entity/itemPedido.entity';
+import { TipoLixo } from '../tipo-lixo/entity/tipoLixo.entity';
+import { Usuario } from '../Usuario/entity/usuario.entity';
+import { VeiculoCatador } from '../veiculo-catador/entity/veiculo.entity';
+import { CancelarPedidoDto } from './dto/cancelar-pedido.dto';
+import { CreatePedidoDto } from './dto/create-Pedido.dto';
+import { UpdateStatusPedidoDto } from './dto/update-status-pedido.dto';
+import { Pedido } from './entity/pedido.entity';
+import { RecusaPedido } from './entity/recusa-pedido.entity';
+import { StatusPedido } from './enums/status-pedido.enum';
 
+/**
+ * Serviço central do domínio de coletas (`Pedido`), implementando:
+ * - Máquina de estados estilo Uber/99;
+ * - Lock pessimista (`SELECT ... FOR UPDATE`) para zero condições de corrida no aceite;
+ * - Recusas individuais por catador sem cancelar o pedido para os demais.
+ */
 @Injectable()
-export class PedidoService {}
+export class PedidoService {
+  constructor(
+    @InjectRepository(Pedido)
+    private readonly pedidoRepository: Repository<Pedido>,
+    @InjectRepository(RecusaPedido)
+    private readonly recusaRepository: Repository<RecusaPedido>,
+    @InjectRepository(EnderecoUsuario)
+    private readonly enderecoRepository: Repository<EnderecoUsuario>,
+    @InjectRepository(TipoLixo)
+    private readonly tipoLixoRepository: Repository<TipoLixo>,
+    @InjectRepository(DadosCatador)
+    private readonly dadosCatadorRepository: Repository<DadosCatador>,
+    @InjectRepository(VeiculoCatador)
+    private readonly veiculoRepository: Repository<VeiculoCatador>,
+    private readonly dataSource: DataSource,
+  ) {}
+
+  /**
+   * Cria um novo pedido de coleta para o Morador autenticado dentro de uma transação.
+   */
+  async create(dto: CreatePedidoDto, usuarioId: number): Promise<Pedido> {
+    const endereco = await this.enderecoRepository.findOne({
+      where: { id: dto.idEndereco },
+      relations: ['usuario'],
+    });
+
+    if (!endereco) {
+      throw new NotFoundException('Endereço de coleta não encontrado.');
+    }
+
+    if (endereco.usuario.id !== usuarioId) {
+      throw new ForbiddenException('Você só pode criar pedidos para seus próprios endereços.');
+    }
+
+    const tipoIds = dto.itens.map((item) => item.idTipoLixo);
+    const tiposUnicos = new Set(tipoIds);
+    if (tiposUnicos.size !== tipoIds.length) {
+      throw new BadRequestException('Não informe tipos de lixo repetidos no mesmo pedido.');
+    }
+
+    const tiposEncontrados = await this.tipoLixoRepository.find({
+      where: { id: In(tipoIds), ativo: true },
+    });
+
+    if (tiposEncontrados.length !== tipoIds.length) {
+      throw new BadRequestException(
+        'Um ou mais tipos de lixo informados não existem ou estão inativos.',
+      );
+    }
+
+    const mapaTipos = new Map(tiposEncontrados.map((t) => [t.id, t]));
+
+    const pedidoId = await this.dataSource.transaction(async (manager) => {
+      const novoPedido = manager.create(Pedido, {
+        status: StatusPedido.PENDENTE,
+        observacao: dto.observacao ?? null,
+        usuario: { id: usuarioId } as Usuario,
+        endereco,
+      });
+
+      const pedidoSalvo = await manager.save(Pedido, novoPedido);
+
+      const itens = dto.itens.map((itemDto) =>
+        manager.create(ItemPedido, {
+          quantidade: itemDto.quantidade,
+          tipoLixo: mapaTipos.get(itemDto.idTipoLixo),
+          pedido: pedidoSalvo,
+        }),
+      );
+
+      await manager.save(ItemPedido, itens);
+      return pedidoSalvo.id;
+    });
+
+    return this.findByIdInternal(pedidoId);
+  }
+
+  /**
+   * Lista os pedidos criados pelo Morador ou aceitos pelo Catador autenticado.
+   */
+  async findMeusPedidos(user: AuthenticatedUser, status?: StatusPedido): Promise<Pedido[]> {
+    const qb = this.pedidoRepository
+      .createQueryBuilder('pedido')
+      .leftJoinAndSelect('pedido.usuario', 'usuario')
+      .leftJoinAndSelect('pedido.catador', 'catador')
+      .leftJoinAndSelect('pedido.endereco', 'endereco')
+      .leftJoinAndSelect('pedido.itens', 'itens')
+      .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo');
+
+    if (user.role === Role.USUARIO) {
+      qb.where('usuario.id = :userId', { userId: user.id });
+    } else {
+      qb.where('catador.id = :userId', { userId: user.id });
+    }
+
+    if (status) {
+      qb.andWhere('pedido.status = :status', { status });
+    }
+
+    return qb.orderBy('pedido.criadoEm', 'DESC').getMany();
+  }
+
+  /**
+   * Lista pedidos `pendente` disponíveis para o Catador, ocultando os que ele já recusou.
+   */
+  async findDisponiveisParaCatador(catadorId: number): Promise<Pedido[]> {
+    return this.pedidoRepository
+      .createQueryBuilder('pedido')
+      .leftJoinAndSelect('pedido.usuario', 'usuario')
+      .leftJoinAndSelect('pedido.endereco', 'endereco')
+      .leftJoinAndSelect('pedido.itens', 'itens')
+      .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo')
+      .where('pedido.status = :status', { status: StatusPedido.PENDENTE })
+      .andWhere((qb) => {
+        const subQuery = qb
+          .subQuery()
+          .select('recusa.id_pedido')
+          .from(RecusaPedido, 'recusa')
+          .where('recusa.id_catador = :catadorId')
+          .getQuery();
+        return `pedido.id NOT IN ${subQuery}`;
+      })
+      .setParameter('catadorId', catadorId)
+      .orderBy('pedido.criadoEm', 'ASC')
+      .getMany();
+  }
+
+  /**
+   * Retorna detalhes de um pedido respeitando o controle de acesso por papel e propriedade.
+   */
+  async findOneAutorizado(id: number, user: AuthenticatedUser): Promise<Pedido> {
+    const pedido = await this.findByIdInternal(id);
+
+    if (user.role === Role.USUARIO && pedido.usuario.id !== user.id) {
+      throw new ForbiddenException('Você não tem permissão para visualizar este pedido.');
+    }
+
+    if (
+      user.role === Role.CATADOR &&
+      pedido.status !== StatusPedido.PENDENTE &&
+      pedido.catador?.id !== user.id
+    ) {
+      throw new ForbiddenException('Este pedido foi atribuído a outro catador.');
+    }
+
+    return pedido;
+  }
+
+  /**
+   * Aceita uma coleta de forma atômica utilizando lock pessimista (`SELECT ... FOR UPDATE`),
+   * garantindo que apenas 1 catador vença em cliques simultâneos.
+   */
+  async aceitar(id: number, catadorId: number): Promise<Pedido> {
+    const dadosCatador = await this.dadosCatadorRepository.findOne({
+      where: { catador: { id: catadorId } },
+    });
+
+    if (!dadosCatador?.telefone || dadosCatador.telefone.trim() === '') {
+      throw new BadRequestException(
+        'Cadastre um telefone em /dados-catador/me antes de aceitar coletas.',
+      );
+    }
+
+    const totalVeiculos = await this.veiculoRepository.count({
+      where: { catador: { id: catadorId } },
+    });
+
+    if (totalVeiculos === 0) {
+      throw new BadRequestException(
+        'Cadastre pelo menos 1 veículo em /veiculos antes de aceitar coletas.',
+      );
+    }
+
+    await this.dataSource.transaction(async (manager) => {
+      // Lock pessimista apenas na linha da tabela `pedidos` (sem LEFT JOINs, exigência do PostgreSQL)
+      const pedido = await manager
+        .createQueryBuilder(Pedido, 'pedido')
+        .setLock('pessimistic_write')
+        .where('pedido.id = :id', { id })
+        .getOne();
+
+      if (!pedido) {
+        throw new NotFoundException('Pedido de coleta não encontrado.');
+      }
+
+      if (pedido.status !== StatusPedido.PENDENTE) {
+        throw new ConflictException(
+          'Esta coleta já foi aceita por outro catador ou não está mais disponível.',
+        );
+      }
+
+      await manager
+        .createQueryBuilder()
+        .update(Pedido)
+        .set({
+          status: StatusPedido.ACEITO,
+          catador: { id: catadorId } as Catador,
+          aceitoEm: new Date(),
+        })
+        .where('id = :id', { id })
+        .execute();
+    });
+
+    return this.findByIdInternal(id);
+  }
+
+  /**
+   * Registra recusa individual do catador para que o pedido deixe de aparecer apenas para ele.
+   */
+  async recusar(id: number, catadorId: number) {
+    const pedido = await this.pedidoRepository.findOne({ where: { id } });
+    if (!pedido) {
+      throw new NotFoundException('Pedido de coleta não encontrado.');
+    }
+
+    if (pedido.status !== StatusPedido.PENDENTE) {
+      throw new ConflictException('Só é possível recusar pedidos que ainda estão pendentes.');
+    }
+
+    const jaRecusado = await this.recusaRepository.findOne({
+      where: { pedido: { id }, catador: { id: catadorId } },
+    });
+
+    if (!jaRecusado) {
+      const recusa = this.recusaRepository.create({
+        pedido: { id } as Pedido,
+        catador: { id: catadorId } as Catador,
+      });
+      await this.recusaRepository.save(recusa);
+    }
+
+    return {
+      message: 'Pedido recusado. Ele permanecerá disponível para outros catadores.',
+    };
+  }
+
+  /**
+   * Avança o status do pedido pela máquina de estados ou processa desistência do catador.
+   */
+  async atualizarStatusPorCatador(
+    id: number,
+    dto: UpdateStatusPedidoDto,
+    catadorId: number,
+  ): Promise<Pedido> {
+    const pedido = await this.findByIdInternal(id);
+
+    if (!pedido.catador || pedido.catador.id !== catadorId) {
+      throw new ForbiddenException(
+        'Apenas o catador responsável por esta coleta pode atualizar o status.',
+      );
+    }
+
+    const statusAtual = pedido.status;
+    const novoStatus = dto.status;
+
+    const transicoesValidas: Record<StatusPedido, StatusPedido[]> = {
+      [StatusPedido.PENDENTE]: [],
+      [StatusPedido.ACEITO]: [StatusPedido.A_CAMINHO, StatusPedido.PENDENTE],
+      [StatusPedido.A_CAMINHO]: [StatusPedido.EM_COLETA, StatusPedido.CANCELADO],
+      [StatusPedido.EM_COLETA]: [StatusPedido.CONCLUIDO],
+      [StatusPedido.CONCLUIDO]: [],
+      [StatusPedido.CANCELADO]: [],
+    };
+
+    if (!transicoesValidas[statusAtual].includes(novoStatus)) {
+      throw new BadRequestException(
+        `Transição de status inválida: "${statusAtual}" -> "${novoStatus}".`,
+      );
+    }
+
+    if (statusAtual === StatusPedido.ACEITO && novoStatus === StatusPedido.PENDENTE) {
+      // Desistência: libera a vaga para outros catadores e registra recusa para este catador
+      await this.dataSource.transaction(async (manager) => {
+        await manager
+          .createQueryBuilder()
+          .update(Pedido)
+          .set({
+            status: StatusPedido.PENDENTE,
+            catador: null,
+            aceitoEm: null,
+          })
+          .where('id = :id', { id })
+          .execute();
+
+        const jaRecusado = await manager.findOne(RecusaPedido, {
+          where: { pedido: { id }, catador: { id: catadorId } },
+        });
+        if (!jaRecusado) {
+          const recusa = manager.create(RecusaPedido, {
+            pedido: { id } as Pedido,
+            catador: { id: catadorId } as Catador,
+          });
+          await manager.save(RecusaPedido, recusa);
+        }
+      });
+
+      return this.findByIdInternal(id);
+    }
+
+    pedido.status = novoStatus;
+    if (novoStatus === StatusPedido.CONCLUIDO) {
+      pedido.concluidoEm = new Date();
+    } else if (novoStatus === StatusPedido.CANCELADO) {
+      pedido.canceladoEm = new Date();
+      pedido.motivoCancelamento = dto.motivoCancelamento ?? null;
+    }
+
+    await this.pedidoRepository.save(pedido);
+    return this.findByIdInternal(id);
+  }
+
+  /**
+   * Permite ao Morador cancelar seu próprio pedido enquanto `pendente` ou `aceito`.
+   */
+  async cancelarPorUsuario(
+    id: number,
+    dto: CancelarPedidoDto,
+    usuarioId: number,
+  ): Promise<Pedido> {
+    const pedido = await this.findByIdInternal(id);
+
+    if (pedido.usuario.id !== usuarioId) {
+      throw new ForbiddenException('Você só pode cancelar seus próprios pedidos.');
+    }
+
+    if (
+      pedido.status !== StatusPedido.PENDENTE &&
+      pedido.status !== StatusPedido.ACEITO
+    ) {
+      throw new ConflictException(
+        'Não é possível cancelar um pedido que já está a caminho, em coleta ou finalizado.',
+      );
+    }
+
+    pedido.status = StatusPedido.CANCELADO;
+    pedido.canceladoEm = new Date();
+    pedido.motivoCancelamento = dto.motivoCancelamento ?? null;
+
+    await this.pedidoRepository.save(pedido);
+    return this.findByIdInternal(id);
+  }
+
+  /**
+   * Carrega o pedido completo com todos os relacionamentos públicos necessários.
+   */
+  private async findByIdInternal(id: number): Promise<Pedido> {
+    const pedido = await this.pedidoRepository.findOne({
+      where: { id },
+      relations: ['usuario', 'catador', 'endereco', 'itens', 'itens.tipoLixo'],
+    });
+
+    if (!pedido) {
+      throw new NotFoundException('Pedido de coleta não encontrado.');
+    }
+
+    return pedido;
+  }
+}

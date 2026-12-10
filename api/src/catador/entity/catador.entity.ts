@@ -1,32 +1,34 @@
-import { DadosCatador } from "src/dados-catador/entity/dados-catador.entity";
-import { Pedido } from "src/pedido/entity/pedido.entity";
-import { VeiculoCatador } from "src/veiculo-catador/entity/veiculo.entity";
-import { Column, Entity, OneToMany, PrimaryGeneratedColumn } from "typeorm";
+import { Exclude } from 'class-transformer';
+import { Column, Entity, OneToMany, OneToOne, PrimaryGeneratedColumn } from 'typeorm';
+import { DadosCatador } from '../../dados-catador/entity/dados-catador.entity';
+import { Pedido } from '../../pedido/entity/pedido.entity';
+import { VeiculoCatador } from '../../veiculo-catador/entity/veiculo.entity';
 
-@Entity('Catador')
-export class Catador{
-    @PrimaryGeneratedColumn()
-    id: number;
+/**
+ * Entidade que representa um Catador parceiro responsável pelas coletas.
+ * A coluna `senha` possui `select: false` e `@Exclude()` para proteção de credenciais.
+ */
+@Entity('catadores')
+export class Catador {
+  @PrimaryGeneratedColumn()
+  id: number;
 
-    @Column()
-    nomeCompleto: string;
+  @Column()
+  nomeCompleto: string;
 
-    @Column({unique: true})
-    nomeUsuario: string;
+  @Column({ unique: true })
+  nomeUsuario: string;
 
-    @Column()
-    senha: string;
+  @Exclude()
+  @Column({ select: false })
+  senha: string;
 
-    //Fazer relacionamento com dados do catador
+  @OneToOne(() => DadosCatador, (dadosCatador) => dadosCatador.catador)
+  dadosCatador: DadosCatador;
 
-    @OneToMany(() => DadosCatador, (dadosCatador) => dadosCatador.catador)
-    dadosCatador: DadosCatador;
+  @OneToMany(() => VeiculoCatador, (veiculo) => veiculo.catador)
+  veiculos: VeiculoCatador[];
 
-    //Fazer relacionamento com os veiculos do catador
-    @OneToMany(() => VeiculoCatador, (VeiculoCatador) => VeiculoCatador.catador)
-    veiculoCatador: VeiculoCatador;
-
-    @OneToMany(() => Pedido, (pedidos) => pedidos.catador)
-    pedidos: Pedido;
-    
+  @OneToMany(() => Pedido, (pedido) => pedido.catador)
+  pedidos: Pedido[];
 }

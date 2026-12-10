@@ -1,34 +1,36 @@
-import { Entity, PrimaryGeneratedColumn, Column, OneToOne, JoinColumn, ManyToOne } from 'typeorm';
+import { Column, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { Usuario } from '../../Usuario/entity/usuario.entity';
 
-@Entity('EnderecoUsuario')
+/**
+ * Endereço de coleta vinculado a um Morador (`Usuario`).
+ */
+@Entity('enderecos_usuario')
 export class EnderecoUsuario {
-    // Definição das colunas e relacionamentos da entidade EnderecoUsuario
-    @PrimaryGeneratedColumn()
-    id: number;
+  @PrimaryGeneratedColumn()
+  id: number;
 
-    @Column()
-    bairro: string;
+  @Column()
+  logradouro: string;
 
-    @Column()
-    cidade: string;
+  @Column()
+  numero: string;
 
-    @Column()
-    estado: string;
+  @Column({ nullable: true })
+  complemento: string;
 
-    @Column()
-    cep: string;
+  @Column()
+  bairro: string;
 
-    @Column()
-    numero: string;
+  @Column()
+  cidade: string;
 
-    @Column()
-    logradouro: string;
+  @Column({ length: 2 })
+  estado: string;
 
-    @Column({nullable: true})
-    complemento: string;
+  @Column()
+  cep: string;
 
-    @ManyToOne(() => Usuario, usuario => usuario.enderecoUsuario)
-    @JoinColumn()
-    usuario: Usuario;
+  @ManyToOne(() => Usuario, (usuario) => usuario.enderecos, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'id_usuario' })
+  usuario: Usuario;
 }

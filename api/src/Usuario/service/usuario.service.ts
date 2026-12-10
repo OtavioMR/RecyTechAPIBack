@@ -1,136 +1,167 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
-import { Repository } from 'typeorm';
-import { Usuario } from '../entity/usuario.entity';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import * as bcrypt from 'bcrypt';
+import { DataSource, Repository } from 'typeorm';
+import { DadosUsuario } from '../../Dados-Usuario/entity/dados-usuario.entity';
 import { CreateUsuarioDto } from '../dto/create-usuario.dto';
 import { UpdateUsuarioDto } from '../dto/update-usuario.dto';
-import * as bcrypt from 'bcrypt';
-import { randomInt } from 'crypto';
-import { DadosUsuario } from 'src/Dados-Usuario/entity/dados-usuario.entity';
-import { map } from 'rxjs';
+import { Usuario } from '../entity/usuario.entity';
 
+const SALT_ROUNDS = 12;
+
+/**
+ * Serviço responsável pelo ciclo de vida dos Moradores (`Usuario`),
+ * garantindo hashing assíncrono seguro e cadastros atômicos em transação.
+ */
 @Injectable()
 export class UsuarioService {
   constructor(
     @InjectRepository(Usuario)
-    private usuarioRepository: Repository<Usuario>,
+    private readonly usuarioRepository: Repository<Usuario>,
     @InjectRepository(DadosUsuario)
-    private dadosUsuarioRepository: Repository<DadosUsuario>,
-  ) { }
+    private readonly dadosUsuarioRepository: Repository<DadosUsuario>,
+    private readonly dataSource: DataSource,
+  ) {}
 
+  /**
+   * Cadastra um novo Morador e seus dados de contato dentro de uma única transação SQL,
+   * evitando usuários órfãos sem e-mail em caso de falha parcial.
+   */
   async create(dto: CreateUsuarioDto) {
-
-    if(dto.nomeCompleto == null || dto.nomeUsuario == null || dto.email == null || dto.senha == null){
-      throw new UnauthorizedException("Dados não podem ser nulos");
+    const usuarioExistente = await this.usuarioRepository.findOne({
+      where: { nomeUsuario: dto.nomeUsuario },
+    });
+    if (usuarioExistente) {
+      throw new ConflictException('Este nome de usuário já está em uso.');
     }
 
-    // Verifica duplicidade de email
-    const emailExistente = await this.dadosUsuarioRepository.findOne({ where: { emailUsuario: dto.email } });
-    if (emailExistente) throw new ConflictException('Email já cadastrado');
-
-    // Verifica duplicidade de nome de usuário
-    const nomeUsuarioExistente = await this.usuarioRepository.findOne({ where: { nomeUsuario: dto.nomeUsuario } });
-    if (nomeUsuarioExistente) throw new ConflictException('Nome de usuário já cadastrado');
-
-    // Criptografa a senha
-    const randomSalt = await randomInt(10, 16);
-    const senhaCriptografada = await bcrypt.hash(dto.senha, randomSalt);
-
-    // Cria e salva usuário
-    const usuario = this.usuarioRepository.create({
-      nomeCompleto: dto.nomeCompleto,
-      nomeUsuario: dto.nomeUsuario,
-      senha: senhaCriptografada,
+    const emailExistente = await this.dadosUsuarioRepository.findOne({
+      where: { emailUsuario: dto.email },
     });
-    const usuarioSalvo = await this.usuarioRepository.save(usuario);
+    if (emailExistente) {
+      throw new ConflictException('Este e-mail já está cadastrado.');
+    }
 
-    // Cria e salva dados do usuário
-    const dadosUsuario = this.dadosUsuarioRepository.create({
-      emailUsuario: dto.email,
-      usuario: usuarioSalvo,  // relacionamento
+    const senhaHash = await bcrypt.hash(dto.senha, SALT_ROUNDS);
+
+    return this.dataSource.transaction(async (manager) => {
+      const novoUsuario = manager.create(Usuario, {
+        nomeCompleto: dto.nomeCompleto,
+        nomeUsuario: dto.nomeUsuario,
+        senha: senhaHash,
+      });
+      const usuarioSalvo = await manager.save(Usuario, novoUsuario);
+
+      const novosDados = manager.create(DadosUsuario, {
+        emailUsuario: dto.email,
+        usuario: usuarioSalvo,
+      });
+      const dadosSalvos = await manager.save(DadosUsuario, novosDados);
+
+      return {
+        id: usuarioSalvo.id,
+        nomeCompleto: usuarioSalvo.nomeCompleto,
+        nomeUsuario: usuarioSalvo.nomeUsuario,
+        email: dadosSalvos.emailUsuario,
+      };
     });
-    const dadosUsuarioSalvo = await this.dadosUsuarioRepository.save(dadosUsuario);
-
-    // Retorna objeto com os dois registros
-    return {
-      usuario: usuarioSalvo,
-      dadosUsuario: dadosUsuarioSalvo,
-    };
   }
 
-
-  findAll() {
-    return this.usuarioRepository.find();
-  }
-
-  async findOne(id: number) {
-    const usuario = await this.usuarioRepository.findOne({ where: { id }, relations: ['dadosUsuario'], });
+  /**
+   * Busca um Morador pelo ID com seus dados de contato e endereços.
+   */
+  async findOne(id: number): Promise<Usuario> {
+    const usuario = await this.usuarioRepository.findOne({
+      where: { id },
+      relations: ['dadosUsuario', 'enderecos'],
+    });
 
     if (!usuario) {
-      throw new NotFoundException('Usuário não encontrado');
+      throw new NotFoundException('Usuário não encontrado.');
     }
 
     return usuario;
   }
 
-
-  async update(id: number, dto: UpdateUsuarioDto) {
-    const usuario = await this.findOne(id);
-
-
-    // Atualiza campos de Usuario
-    if (dto.nomeCompleto) usuario.nomeCompleto = dto.nomeCompleto;
-    if (dto.nomeUsuario) usuario.nomeUsuario = dto.nomeUsuario;
-    if (dto.senha) {
-      const randomSalt = randomInt(10, 16);
-      usuario.senha = bcrypt.hashSync(dto.senha, randomSalt);
-    }
-
-    await this.usuarioRepository.save(usuario);
-
-    // Atualiza email se houver
-    if (dto.email) {
-      // Checa se já existe
-      const emailExistente = await this.dadosUsuarioRepository.findOne({ where: { emailUsuario: dto.email } });
-      if (emailExistente && emailExistente.usuario.id !== id) {
-        throw new ConflictException('Email já está sendo usado por outro usuário');
-      }
-
-      // Se a senha for alterada, recriptografa
-      if (dto.senha && dto.senha !== usuario.senha) {
-        const randomSalt = randomInt(10, 16);
-        dto.senha = bcrypt.hashSync(dto.senha, randomSalt);
-      }
-
-      // Atualiza os dados e retorna o novo usuário
-      Object.assign(usuario, dto);
-      await this.usuarioRepository.save(usuario);
-      return usuario;
-    }
+  /**
+   * Busca leve utilizada pela `JwtStrategy` para validar o token sem lançar `404`.
+   */
+  async findByIdOrNull(id: number): Promise<Usuario | null> {
+    return this.usuarioRepository.findOne({ where: { id } });
   }
 
-
-  async patch(id: number, dto: UpdateUsuarioDto) {
-    return this.update(id, dto);
+  /**
+   * Busca os dados do usuário pelo e-mail selecionando explicitamente `usuario.senha`
+   * apenas para validação no fluxo de login.
+   */
+  async findByEmailWithPassword(email: string): Promise<DadosUsuario | null> {
+    return this.dadosUsuarioRepository
+      .createQueryBuilder('dados')
+      .innerJoinAndSelect('dados.usuario', 'usuario')
+      .addSelect('usuario.senha')
+      .where('dados.emailUsuario = :email', { email })
+      .getOne();
   }
 
-
-  async remove(id: number) {
-
-    const usuario = await this.usuarioRepository.findOne({ where: { id } });
+  /**
+   * Atualiza os dados cadastrais do Morador autenticado de forma segura e atômica.
+   */
+  async update(id: number, dto: UpdateUsuarioDto): Promise<Usuario> {
+    const usuario = await this.usuarioRepository.findOne({
+      where: { id },
+      relations: ['dadosUsuario'],
+    });
 
     if (!usuario) {
-      throw new NotFoundException('Usuário não encontrado');
+      throw new NotFoundException('Usuário não encontrado.');
     }
 
-    return this.usuarioRepository.delete(id);
-  }
+    if (dto.nomeUsuario && dto.nomeUsuario !== usuario.nomeUsuario) {
+      const existente = await this.usuarioRepository.findOne({
+        where: { nomeUsuario: dto.nomeUsuario },
+      });
+      if (existente && existente.id !== id) {
+        throw new ConflictException('Este nome de usuário já está em uso.');
+      }
+      usuario.nomeUsuario = dto.nomeUsuario;
+    }
 
-  async findByEmail(email: string) {
-    return this.dadosUsuarioRepository.findOne({
-      where: { emailUsuario: email },
-      relations: ['usuario'], // inclui o relacionamento
+    if (dto.nomeCompleto) {
+      usuario.nomeCompleto = dto.nomeCompleto;
+    }
+
+    if (dto.senha) {
+      usuario.senha = await bcrypt.hash(dto.senha, SALT_ROUNDS);
+    }
+
+    if (dto.email && usuario.dadosUsuario && dto.email !== usuario.dadosUsuario.emailUsuario) {
+      const emailExistente = await this.dadosUsuarioRepository.findOne({
+        where: { emailUsuario: dto.email },
+      });
+      if (emailExistente && emailExistente.id !== usuario.dadosUsuario.id) {
+        throw new ConflictException('Este e-mail já está em uso.');
+      }
+      usuario.dadosUsuario.emailUsuario = dto.email;
+    }
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.save(Usuario, usuario);
+      if (dto.email && usuario.dadosUsuario) {
+        await manager.save(DadosUsuario, usuario.dadosUsuario);
+      }
     });
+
+    return this.findOne(id);
   }
 
+  /**
+   * Remove a conta do Morador autenticado (dados vinculados são removidos via CASCADE).
+   */
+  async remove(id: number): Promise<void> {
+    const usuario = await this.usuarioRepository.findOne({ where: { id } });
+    if (!usuario) {
+      throw new NotFoundException('Usuário não encontrado.');
+    }
+    await this.usuarioRepository.delete(id);
+  }
 }

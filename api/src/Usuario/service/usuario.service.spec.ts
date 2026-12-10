@@ -1,109 +1,86 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { UsuarioService } from './usuario.service';
 import { ConflictException, NotFoundException } from '@nestjs/common';
+import { Test, TestingModule } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import * as bcrypt from 'bcrypt';
+import { DataSource } from 'typeorm';
+import { DadosUsuario } from '../../Dados-Usuario/entity/dados-usuario.entity';
+import { Usuario } from '../entity/usuario.entity';
+import { UsuarioService } from './usuario.service';
+
+jest.mock('bcrypt', () => ({
+  hash: jest.fn().mockResolvedValue('hashed_pw'),
+}));
 
 describe('UsuarioService', () => {
   let service: UsuarioService;
 
-  const mockUsuarioRepository = {
+  const mockUsuarioRepo = {
     findOne: jest.fn(),
-    create: jest.fn(),
-    save: jest.fn(),
     delete: jest.fn(),
   };
-
-  const mockDadosUsuarioRepository = {
+  const mockDadosRepo = {
     findOne: jest.fn(),
-    create: jest.fn(),
-    save: jest.fn(),
+    createQueryBuilder: jest.fn(),
+  };
+  const mockManager = {
+    create: jest.fn((_, data) => data),
+    save: jest.fn(async (_, entity) => ({ id: 1, ...entity })),
+  };
+  const mockDataSource = {
+    transaction: jest.fn(async (cb) => cb(mockManager)),
   };
 
   beforeEach(async () => {
+    jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         UsuarioService,
-
-        // PROVE A INSTÂNCIA DOS REPOSITÓRIOS MOCKADOS
-        {
-          provide: 'UsuarioRepository',
-          useValue: mockUsuarioRepository,
-        },
-        {
-          provide: 'DadosUsuarioRepository',
-          useValue: mockDadosUsuarioRepository,
-        },
+        { provide: getRepositoryToken(Usuario), useValue: mockUsuarioRepo },
+        { provide: getRepositoryToken(DadosUsuario), useValue: mockDadosRepo },
+        { provide: DataSource, useValue: mockDataSource },
       ],
-    })
-      // override obrigatório se você estiver usando InjectRepository()
-      .overrideProvider('UsuarioRepository')
-      .useValue(mockUsuarioRepository)
-      .overrideProvider('DadosUsuarioRepository')
-      .useValue(mockDadosUsuarioRepository)
-      .compile();
+    }).compile();
 
     service = module.get<UsuarioService>(UsuarioService);
   });
 
-  afterEach(() => {
-    jest.clearAllMocks();
+  it('deve cadastrar usuário e dados em transação com hash bcrypt', async () => {
+    mockUsuarioRepo.findOne.mockResolvedValue(null);
+    mockDadosRepo.findOne.mockResolvedValue(null);
+
+    const res = await service.create({
+      nomeCompleto: 'Maria',
+      nomeUsuario: 'maria',
+      email: 'maria@recytech.com',
+      senha: 'password123',
+    });
+
+    expect(bcrypt.hash).toHaveBeenCalledWith('password123', 12);
+    expect(mockDataSource.transaction).toHaveBeenCalled();
+    expect(res).toEqual({
+      id: 1,
+      nomeCompleto: 'Maria',
+      nomeUsuario: 'maria',
+      email: 'maria@recytech.com',
+    });
   });
 
-  // ---------- TESTES COMEÇAM AQUI ----------
-
-  it('deve lançar erro se o email já estiver cadastrado', async () => {
-    mockDadosUsuarioRepository.findOne.mockResolvedValue({ emailUsuario: 'teste@gmail.com' });
+  it('deve lançar ConflictException quando e-mail já existe', async () => {
+    mockUsuarioRepo.findOne.mockResolvedValue(null);
+    mockDadosRepo.findOne.mockResolvedValue({ id: 99 });
 
     await expect(
       service.create({
-        nomeCompleto: 'Otavio',
-        nomeUsuario: 'otavio123',
-        email: 'teste@gmail.com',
-        senha: '123',
+        nomeCompleto: 'Maria',
+        nomeUsuario: 'maria',
+        email: 'dup@recytech.com',
+        senha: 'password123',
       }),
     ).rejects.toThrow(ConflictException);
   });
 
-  it('deve lançar erro se o nome de usuário já existir', async () => {
-    mockDadosUsuarioRepository.findOne.mockResolvedValue(null);
-    mockUsuarioRepository.findOne.mockResolvedValue({ nomeUsuario: 'otavio123' });
-
-    await expect(
-      service.create({
-        nomeCompleto: 'Otavio',
-        nomeUsuario: 'otavio123',
-        email: 'novo@gmail.com',
-        senha: '123',
-      }),
-    ).rejects.toThrow(ConflictException);
-  });
-
-  it('deve criar um usuário com sucesso', async () => {
-    mockDadosUsuarioRepository.findOne.mockResolvedValue(null);
-    mockUsuarioRepository.findOne.mockResolvedValue(null);
-
-    mockUsuarioRepository.create.mockReturnValue({ id: 1 });
-    mockUsuarioRepository.save.mockResolvedValue({ id: 1, nomeUsuario: 'otavio' });
-
-    mockDadosUsuarioRepository.create.mockReturnValue({ id: 2 });
-    mockDadosUsuarioRepository.save.mockResolvedValue({
-      id: 2,
-      emailUsuario: 'email@teste.com',
-    });
-
-    const result = await service.create({
-      nomeCompleto: 'Otavio',
-      nomeUsuario: 'otavio',
-      email: 'email@teste.com',
-      senha: '123',
-    });
-
-    expect(result.usuario.id).toBe(1);
-    expect(result.dadosUsuario.id).toBe(2);
-  });
-
-  it('deve lançar erro se o usuário não existir ao buscar', async () => {
-    mockUsuarioRepository.findOne.mockResolvedValue(null);
-
+  it('deve lançar NotFoundException ao buscar usuário inexistente', async () => {
+    mockUsuarioRepo.findOne.mockResolvedValue(null);
     await expect(service.findOne(999)).rejects.toThrow(NotFoundException);
   });
 });

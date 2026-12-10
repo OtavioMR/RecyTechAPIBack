@@ -1,0 +1,725 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  OnModuleInit,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import * as bcrypt from 'bcrypt';
+import { DataSource, Repository } from 'typeorm';
+import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { Role } from '../auth/enums/role.enum';
+import { Catador } from '../catador/entity/catador.entity';
+import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
+import { DadosUsuario } from '../Dados-Usuario/entity/dados-usuario.entity';
+import { EnderecoUsuario } from '../endereco-usuario/entity/endereco-usuario.entity';
+import { Pedido } from '../pedido/entity/pedido.entity';
+import { StatusPedido } from '../pedido/enums/status-pedido.enum';
+import { CreateTipoLixoDto } from '../tipo-lixo/dto/create-tipo-lixo.dto';
+import { TipoLixo } from '../tipo-lixo/entity/tipoLixo.entity';
+import { Usuario } from '../Usuario/entity/usuario.entity';
+import { VeiculoCatador } from '../veiculo-catador/entity/veiculo.entity';
+import { AdminUpdateCatadorDto } from './dto/admin-update-catador.dto';
+import { AdminUpdatePedidoStatusDto } from './dto/admin-update-pedido-status.dto';
+import { AdminUpdateTipoLixoDto } from './dto/admin-update-tipo-lixo.dto';
+import { AdminUpdateUsuarioDto } from './dto/admin-update-usuario.dto';
+import { CreateAdminDto } from './dto/create-admin.dto';
+import { UpdateAdminMeDto } from './dto/update-admin-me.dto';
+import { UpdateAdminDto } from './dto/update-admin.dto';
+import { Administrador } from './entity/administrador.entity';
+import {
+  ADMIN_LEVEL_RANK,
+  AdminLevel,
+  ASSIGNABLE_ADMIN_LEVELS,
+} from './enums/admin-level.enum';
+import {
+  AdminPermission,
+  ALL_ADMIN_PERMISSIONS,
+  DEFAULT_PERMISSIONS_BY_LEVEL,
+  PERMISSION_CATALOG,
+} from './enums/admin-permission.enum';
+
+const SALT_ROUNDS = 12;
+
+export const SUPER_ADMIN_SEED = {
+  nomeCompleto: 'Otávio Monteiro Rodrigues',
+  email: 'otavvioo11@gmail.com',
+  senhaPlana: 'senha123',
+};
+
+@Injectable()
+export class AdminService implements OnModuleInit {
+  constructor(
+    @InjectRepository(Administrador)
+    private readonly adminRepository: Repository<Administrador>,
+    @InjectRepository(Usuario)
+    private readonly usuarioRepository: Repository<Usuario>,
+    @InjectRepository(DadosUsuario)
+    private readonly dadosUsuarioRepository: Repository<DadosUsuario>,
+    @InjectRepository(EnderecoUsuario)
+    private readonly enderecoRepository: Repository<EnderecoUsuario>,
+    @InjectRepository(Catador)
+    private readonly catadorRepository: Repository<Catador>,
+    @InjectRepository(DadosCatador)
+    private readonly dadosCatadorRepository: Repository<DadosCatador>,
+    @InjectRepository(VeiculoCatador)
+    private readonly veiculoRepository: Repository<VeiculoCatador>,
+    @InjectRepository(Pedido)
+    private readonly pedidoRepository: Repository<Pedido>,
+    @InjectRepository(TipoLixo)
+    private readonly tipoLixoRepository: Repository<TipoLixo>,
+    private readonly dataSource: DataSource,
+  ) {}
+
+  async onModuleInit(): Promise<void> {
+    await this.ensureSuperAdminSeeded();
+  }
+
+  /**
+   * Garante de forma idempotente que o Super Administrador (Owner) exista no banco.
+   * Nunca há rota pública para cadastrar um Super Administrador.
+   */
+  async ensureSuperAdminSeeded(): Promise<Administrador> {
+    const emailNormalizado = SUPER_ADMIN_SEED.email.trim().toLowerCase();
+    const existente = await this.adminRepository.findOne({
+      where: { email: emailNormalizado },
+    });
+
+    if (existente) {
+      if (
+        existente.nivel !== AdminLevel.SUPER_ADMIN ||
+        !existente.ativo ||
+        existente.permissoes.length !== ALL_ADMIN_PERMISSIONS.length
+      ) {
+        existente.nivel = AdminLevel.SUPER_ADMIN;
+        existente.permissoes = [...ALL_ADMIN_PERMISSIONS];
+        existente.ativo = true;
+        return this.adminRepository.save(existente);
+      }
+      return existente;
+    }
+
+    const senhaHash = await bcrypt.hash(SUPER_ADMIN_SEED.senhaPlana, SALT_ROUNDS);
+    const superAdmin = this.adminRepository.create({
+      nomeCompleto: SUPER_ADMIN_SEED.nomeCompleto,
+      email: emailNormalizado,
+      senha: senhaHash,
+      nivel: AdminLevel.SUPER_ADMIN,
+      permissoes: [...ALL_ADMIN_PERMISSIONS],
+      ativo: true,
+      criadoPorId: null,
+    });
+
+    return this.adminRepository.save(superAdmin);
+  }
+
+  async findByEmailWithPassword(email: string): Promise<Administrador | null> {
+    const emailNormalizado = email.trim().toLowerCase();
+    return this.adminRepository
+      .createQueryBuilder('admin')
+      .addSelect('admin.senha')
+      .where('LOWER(admin.email) = :email', { email: emailNormalizado })
+      .getOne();
+  }
+
+  async findByIdOrNull(id: number): Promise<Administrador | null> {
+    return this.adminRepository.findOne({ where: { id } });
+  }
+
+  async getMe(id: number): Promise<Administrador> {
+    const admin = await this.adminRepository.findOne({ where: { id } });
+    if (!admin) {
+      throw new NotFoundException('Administrador não encontrado.');
+    }
+    return admin;
+  }
+
+  async updateMe(id: number, dto: UpdateAdminMeDto): Promise<Administrador> {
+    const admin = await this.getMe(id);
+    if (dto.nomeCompleto) {
+      admin.nomeCompleto = dto.nomeCompleto.trim();
+    }
+    if (dto.senha) {
+      admin.senha = await bcrypt.hash(dto.senha, SALT_ROUNDS);
+    }
+    return this.adminRepository.save(admin);
+  }
+
+  getPermissionsCatalog(actor: AuthenticatedUser) {
+    const actorRank =
+      actor.role === Role.SUPER_ADMIN
+        ? ADMIN_LEVEL_RANK[AdminLevel.SUPER_ADMIN]
+        : ADMIN_LEVEL_RANK[actor.adminNivel ?? AdminLevel.VISUALIZADOR];
+
+    const assignableLevels = ASSIGNABLE_ADMIN_LEVELS.filter(
+      (level) => ADMIN_LEVEL_RANK[level] < actorRank,
+    );
+
+    const availablePermissions =
+      actor.role === Role.SUPER_ADMIN
+        ? PERMISSION_CATALOG
+        : PERMISSION_CATALOG.filter((item) => actor.permissoes?.includes(item.key));
+
+    return {
+      assignableLevels,
+      defaultPermissionsByLevel: DEFAULT_PERMISSIONS_BY_LEVEL,
+      catalog: availablePermissions,
+      allCatalog: PERMISSION_CATALOG,
+    };
+  }
+
+  async getDashboard() {
+    const [
+      usuarios,
+      catadores,
+      enderecos,
+      veiculos,
+      tiposLixoTotal,
+      tiposLixoAtivos,
+      administradoresTotal,
+      administradoresAtivos,
+      pedidosTotal,
+      statusRows,
+      ultimosPedidos,
+    ] = await Promise.all([
+      this.usuarioRepository.count(),
+      this.catadorRepository.count(),
+      this.enderecoRepository.count(),
+      this.veiculoRepository.count(),
+      this.tipoLixoRepository.count(),
+      this.tipoLixoRepository.count({ where: { ativo: true } }),
+      this.adminRepository.count(),
+      this.adminRepository.count({ where: { ativo: true } }),
+      this.pedidoRepository.count(),
+      this.pedidoRepository
+        .createQueryBuilder('pedido')
+        .select('pedido.status', 'status')
+        .addSelect('COUNT(*)', 'total')
+        .groupBy('pedido.status')
+        .getRawMany<{ status: StatusPedido; total: string }>(),
+      this.pedidoRepository.find({
+        relations: ['usuario', 'catador', 'endereco', 'itens', 'itens.tipoLixo'],
+        order: { criadoEm: 'DESC' },
+        take: 10,
+      }),
+    ]);
+
+    const pedidosPorStatus: Record<StatusPedido, number> = {
+      [StatusPedido.PENDENTE]: 0,
+      [StatusPedido.ACEITO]: 0,
+      [StatusPedido.A_CAMINHO]: 0,
+      [StatusPedido.EM_COLETA]: 0,
+      [StatusPedido.CONCLUIDO]: 0,
+      [StatusPedido.CANCELADO]: 0,
+    };
+
+    for (const row of statusRows) {
+      pedidosPorStatus[row.status] = Number(row.total);
+    }
+
+    return {
+      totais: {
+        usuarios,
+        catadores,
+        enderecos,
+        veiculos,
+        tiposLixoTotal,
+        tiposLixoAtivos,
+        administradoresTotal,
+        administradoresAtivos,
+        pedidosTotal,
+      },
+      pedidosPorStatus,
+      ultimosPedidos,
+    };
+  }
+
+  async listUsuarios(busca?: string): Promise<Usuario[]> {
+    const qb = this.usuarioRepository
+      .createQueryBuilder('usuario')
+      .leftJoinAndSelect('usuario.dadosUsuario', 'dadosUsuario')
+      .leftJoinAndSelect('usuario.enderecos', 'enderecos')
+      .orderBy('usuario.id', 'DESC');
+
+    if (busca && busca.trim()) {
+      const term = `%${busca.trim().toLowerCase()}%`;
+      qb.where(
+        'LOWER(usuario.nomeCompleto) LIKE :term OR LOWER(usuario.nomeUsuario) LIKE :term OR LOWER(dadosUsuario.emailUsuario) LIKE :term',
+        { term },
+      );
+    }
+
+    return qb.getMany();
+  }
+
+  async getUsuario(id: number): Promise<Usuario> {
+    const usuario = await this.usuarioRepository.findOne({
+      where: { id },
+      relations: ['dadosUsuario', 'enderecos', 'pedidos', 'pedidos.itens', 'pedidos.itens.tipoLixo'],
+    });
+    if (!usuario) {
+      throw new NotFoundException('Morador não encontrado.');
+    }
+    return usuario;
+  }
+
+  async updateUsuario(id: number, dto: AdminUpdateUsuarioDto): Promise<Usuario> {
+    const usuario = await this.usuarioRepository.findOne({
+      where: { id },
+      relations: ['dadosUsuario'],
+    });
+    if (!usuario) {
+      throw new NotFoundException('Morador não encontrado.');
+    }
+
+    if (dto.nomeUsuario && dto.nomeUsuario !== usuario.nomeUsuario) {
+      const dup = await this.usuarioRepository.findOne({ where: { nomeUsuario: dto.nomeUsuario } });
+      if (dup && dup.id !== id) {
+        throw new ConflictException('Nome de usuário já está em uso.');
+      }
+      usuario.nomeUsuario = dto.nomeUsuario.trim();
+    }
+
+    if (dto.nomeCompleto) {
+      usuario.nomeCompleto = dto.nomeCompleto.trim();
+    }
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.save(Usuario, usuario);
+
+      if (usuario.dadosUsuario) {
+        if (dto.email && dto.email !== usuario.dadosUsuario.emailUsuario) {
+          const emailNorm = dto.email.trim().toLowerCase();
+          const dupEmail = await this.dadosUsuarioRepository.findOne({
+            where: { emailUsuario: emailNorm },
+          });
+          if (dupEmail && dupEmail.id !== usuario.dadosUsuario.id) {
+            throw new ConflictException('E-mail já está em uso por outro morador.');
+          }
+          usuario.dadosUsuario.emailUsuario = emailNorm;
+        }
+        if (dto.telefone !== undefined) {
+          usuario.dadosUsuario.telefone = dto.telefone;
+        }
+        await manager.save(DadosUsuario, usuario.dadosUsuario);
+      }
+    });
+
+    return this.getUsuario(id);
+  }
+
+  async removeUsuario(id: number): Promise<void> {
+    const usuario = await this.usuarioRepository.findOne({ where: { id } });
+    if (!usuario) {
+      throw new NotFoundException('Morador não encontrado.');
+    }
+    try {
+      await this.usuarioRepository.remove(usuario);
+    } catch {
+      throw new ConflictException(
+        'Não é possível remover este morador porque ele possui pedidos vinculados.',
+      );
+    }
+  }
+
+  async listEnderecos(): Promise<EnderecoUsuario[]> {
+    return this.enderecoRepository.find({
+      relations: ['usuario'],
+      order: { id: 'DESC' },
+    });
+  }
+
+  async listCatadores(busca?: string): Promise<Catador[]> {
+    const qb = this.catadorRepository
+      .createQueryBuilder('catador')
+      .leftJoinAndSelect('catador.dadosCatador', 'dadosCatador')
+      .leftJoinAndSelect('catador.veiculos', 'veiculos')
+      .orderBy('catador.id', 'DESC');
+
+    if (busca && busca.trim()) {
+      const term = `%${busca.trim().toLowerCase()}%`;
+      qb.where(
+        'LOWER(catador.nomeCompleto) LIKE :term OR LOWER(catador.nomeUsuario) LIKE :term OR LOWER(dadosCatador.email) LIKE :term',
+        { term },
+      );
+    }
+
+    return qb.getMany();
+  }
+
+  async getCatador(id: number): Promise<Catador> {
+    const catador = await this.catadorRepository.findOne({
+      where: { id },
+      relations: ['dadosCatador', 'veiculos', 'pedidos', 'pedidos.endereco'],
+    });
+    if (!catador) {
+      throw new NotFoundException('Catador não encontrado.');
+    }
+    return catador;
+  }
+
+  async updateCatador(id: number, dto: AdminUpdateCatadorDto): Promise<Catador> {
+    const catador = await this.catadorRepository.findOne({
+      where: { id },
+      relations: ['dadosCatador'],
+    });
+    if (!catador) {
+      throw new NotFoundException('Catador não encontrado.');
+    }
+
+    if (dto.nomeUsuario && dto.nomeUsuario !== catador.nomeUsuario) {
+      const dup = await this.catadorRepository.findOne({ where: { nomeUsuario: dto.nomeUsuario } });
+      if (dup && dup.id !== id) {
+        throw new ConflictException('Nome de usuário já está em uso.');
+      }
+      catador.nomeUsuario = dto.nomeUsuario.trim();
+    }
+
+    if (dto.nomeCompleto) {
+      catador.nomeCompleto = dto.nomeCompleto.trim();
+    }
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.save(Catador, catador);
+
+      if (catador.dadosCatador) {
+        if (dto.email && dto.email !== catador.dadosCatador.email) {
+          const emailNorm = dto.email.trim().toLowerCase();
+          const dupEmail = await this.dadosCatadorRepository.findOne({
+            where: { email: emailNorm },
+          });
+          if (dupEmail && dupEmail.id !== catador.dadosCatador.id) {
+            throw new ConflictException('E-mail já está em uso por outro catador.');
+          }
+          catador.dadosCatador.email = emailNorm;
+        }
+        if (dto.telefone !== undefined) {
+          catador.dadosCatador.telefone = dto.telefone;
+        }
+        await manager.save(DadosCatador, catador.dadosCatador);
+      }
+    });
+
+    return this.getCatador(id);
+  }
+
+  async removeCatador(id: number): Promise<void> {
+    const catador = await this.catadorRepository.findOne({ where: { id } });
+    if (!catador) {
+      throw new NotFoundException('Catador não encontrado.');
+    }
+    try {
+      await this.catadorRepository.remove(catador);
+    } catch {
+      throw new ConflictException(
+        'Não é possível remover este catador porque ele possui coletas vinculadas.',
+      );
+    }
+  }
+
+  async listVeiculos(): Promise<VeiculoCatador[]> {
+    return this.veiculoRepository.find({
+      relations: ['catador'],
+      order: { id: 'DESC' },
+    });
+  }
+
+  async listPedidos(status?: StatusPedido): Promise<Pedido[]> {
+    const qb = this.pedidoRepository
+      .createQueryBuilder('pedido')
+      .leftJoinAndSelect('pedido.usuario', 'usuario')
+      .leftJoinAndSelect('usuario.dadosUsuario', 'dadosUsuario')
+      .leftJoinAndSelect('pedido.catador', 'catador')
+      .leftJoinAndSelect('catador.dadosCatador', 'dadosCatador')
+      .leftJoinAndSelect('pedido.endereco', 'endereco')
+      .leftJoinAndSelect('pedido.itens', 'itens')
+      .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo')
+      .orderBy('pedido.criadoEm', 'DESC');
+
+    if (status) {
+      qb.where('pedido.status = :status', { status });
+    }
+
+    return qb.getMany();
+  }
+
+  async getPedido(id: number): Promise<Pedido> {
+    const pedido = await this.pedidoRepository.findOne({
+      where: { id },
+      relations: [
+        'usuario',
+        'usuario.dadosUsuario',
+        'catador',
+        'catador.dadosCatador',
+        'endereco',
+        'itens',
+        'itens.tipoLixo',
+        'recusas',
+        'recusas.catador',
+      ],
+    });
+    if (!pedido) {
+      throw new NotFoundException('Pedido de coleta não encontrado.');
+    }
+    return pedido;
+  }
+
+  async updatePedidoStatus(id: number, dto: AdminUpdatePedidoStatusDto): Promise<Pedido> {
+    const pedido = await this.getPedido(id);
+    const agora = new Date();
+
+    pedido.status = dto.status;
+
+    if (dto.status === StatusPedido.PENDENTE) {
+      pedido.catador = null;
+      pedido.aceitoEm = null;
+      pedido.concluidoEm = null;
+      pedido.canceladoEm = null;
+      pedido.motivoCancelamento = null;
+    } else if (dto.status === StatusPedido.ACEITO && !pedido.aceitoEm) {
+      pedido.aceitoEm = agora;
+    } else if (dto.status === StatusPedido.CONCLUIDO) {
+      pedido.concluidoEm = agora;
+    } else if (dto.status === StatusPedido.CANCELADO) {
+      pedido.canceladoEm = agora;
+      pedido.motivoCancelamento = dto.motivoCancelamento?.trim() || 'Cancelado pela administração';
+    }
+
+    await this.pedidoRepository.save(pedido);
+    return this.getPedido(id);
+  }
+
+  async listTiposLixo(): Promise<TipoLixo[]> {
+    return this.tipoLixoRepository.find({ order: { id: 'ASC' } });
+  }
+
+  async createTipoLixo(dto: CreateTipoLixoDto): Promise<TipoLixo> {
+    const nomeNorm = dto.nome.trim();
+    const existente = await this.tipoLixoRepository
+      .createQueryBuilder('tipo')
+      .where('LOWER(tipo.nome) = LOWER(:nome)', { nome: nomeNorm })
+      .getOne();
+
+    if (existente) {
+      throw new ConflictException('Já existe um tipo de lixo com este nome.');
+    }
+
+    const novo = this.tipoLixoRepository.create({
+      nome: nomeNorm,
+      descricao: dto.descricao,
+      ativo: true,
+    });
+    return this.tipoLixoRepository.save(novo);
+  }
+
+  async updateTipoLixo(id: number, dto: AdminUpdateTipoLixoDto): Promise<TipoLixo> {
+    const tipo = await this.tipoLixoRepository.findOne({ where: { id } });
+    if (!tipo) {
+      throw new NotFoundException('Tipo de lixo não encontrado.');
+    }
+
+    if (dto.nome && dto.nome.trim().toLowerCase() !== tipo.nome.toLowerCase()) {
+      const dup = await this.tipoLixoRepository
+        .createQueryBuilder('t')
+        .where('LOWER(t.nome) = LOWER(:nome)', { nome: dto.nome.trim() })
+        .getOne();
+      if (dup && dup.id !== id) {
+        throw new ConflictException('Já existe um tipo de lixo com este nome.');
+      }
+      tipo.nome = dto.nome.trim();
+    }
+
+    if (dto.descricao !== undefined) {
+      tipo.descricao = dto.descricao;
+    }
+    if (dto.ativo !== undefined) {
+      tipo.ativo = dto.ativo;
+    }
+
+    return this.tipoLixoRepository.save(tipo);
+  }
+
+  async removeTipoLixo(id: number): Promise<void> {
+    const tipo = await this.tipoLixoRepository.findOne({ where: { id } });
+    if (!tipo) {
+      throw new NotFoundException('Tipo de lixo não encontrado.');
+    }
+    try {
+      await this.tipoLixoRepository.remove(tipo);
+    } catch {
+      throw new ConflictException(
+        'Não é possível remover este tipo de lixo porque há itens de coleta vinculados. Desative-o em vez de excluir.',
+      );
+    }
+  }
+
+  async listAdmins(): Promise<Administrador[]> {
+    return this.adminRepository.find({
+      order: { id: 'ASC' },
+    });
+  }
+
+  async createAdmin(dto: CreateAdminDto, actor: AuthenticatedUser): Promise<Administrador> {
+    if (dto.nivel === AdminLevel.SUPER_ADMIN) {
+      throw new ForbiddenException('Não é permitido cadastrar um Super Administrador pela API.');
+    }
+
+    const actorRank = this.getActorRank(actor);
+    const targetRank = ADMIN_LEVEL_RANK[dto.nivel];
+    if (targetRank >= actorRank) {
+      throw new ForbiddenException(
+        'Você só pode cadastrar administradores com nível hierárquico inferior ao seu.',
+      );
+    }
+
+    const emailNorm = dto.email.trim().toLowerCase();
+    const existente = await this.adminRepository
+      .createQueryBuilder('admin')
+      .where('LOWER(admin.email) = :email', { email: emailNorm })
+      .getOne();
+
+    if (existente) {
+      throw new ConflictException('Já existe um administrador cadastrado com este e-mail.');
+    }
+
+    const permissoesSolicitadas =
+      dto.permissoes ?? DEFAULT_PERMISSIONS_BY_LEVEL[dto.nivel as Exclude<AdminLevel, AdminLevel.SUPER_ADMIN>];
+    const permissoesValidadas = this.validateAssignablePermissions(permissoesSolicitadas, actor);
+
+    const senhaHash = await bcrypt.hash(dto.senha, SALT_ROUNDS);
+    const novoAdmin = this.adminRepository.create({
+      nomeCompleto: dto.nomeCompleto.trim(),
+      email: emailNorm,
+      senha: senhaHash,
+      nivel: dto.nivel,
+      permissoes: permissoesValidadas,
+      ativo: dto.ativo ?? true,
+      criadoPorId: actor.id,
+    });
+
+    return this.adminRepository.save(novoAdmin);
+  }
+
+  async updateAdmin(
+    id: number,
+    dto: UpdateAdminDto,
+    actor: AuthenticatedUser,
+  ): Promise<Administrador> {
+    const target = await this.adminRepository.findOne({ where: { id } });
+    if (!target) {
+      throw new NotFoundException('Administrador não encontrado.');
+    }
+
+    if (target.nivel === AdminLevel.SUPER_ADMIN) {
+      throw new ForbiddenException('Não é permitido alterar ou remover o Super Administrador.');
+    }
+
+    if (target.id === actor.id) {
+      throw new ForbiddenException(
+        'Use /admin/api/me para atualizar seus próprios dados pessoais.',
+      );
+    }
+
+    const actorRank = this.getActorRank(actor);
+    if (ADMIN_LEVEL_RANK[target.nivel] >= actorRank) {
+      throw new ForbiddenException(
+        'Você não tem hierarquia suficiente para editar este administrador.',
+      );
+    }
+
+    if (dto.nivel !== undefined) {
+      if (dto.nivel === AdminLevel.SUPER_ADMIN) {
+        throw new ForbiddenException('Não é permitido promover ninguém a Super Administrador.');
+      }
+      if (ADMIN_LEVEL_RANK[dto.nivel] >= actorRank) {
+        throw new ForbiddenException(
+          'Você só pode atribuir níveis hierárquicos inferiores ao seu.',
+        );
+      }
+      target.nivel = dto.nivel;
+    }
+
+    if (dto.email) {
+      const emailNorm = dto.email.trim().toLowerCase();
+      const dup = await this.adminRepository
+        .createQueryBuilder('admin')
+        .where('LOWER(admin.email) = :email', { email: emailNorm })
+        .getOne();
+      if (dup && dup.id !== id) {
+        throw new ConflictException('Este e-mail já está em uso por outro administrador.');
+      }
+      target.email = emailNorm;
+    }
+
+    if (dto.nomeCompleto) {
+      target.nomeCompleto = dto.nomeCompleto.trim();
+    }
+
+    if (dto.senha) {
+      target.senha = await bcrypt.hash(dto.senha, SALT_ROUNDS);
+    }
+
+    if (dto.permissoes !== undefined) {
+      target.permissoes = this.validateAssignablePermissions(dto.permissoes, actor);
+    }
+
+    if (dto.ativo !== undefined) {
+      target.ativo = dto.ativo;
+    }
+
+    return this.adminRepository.save(target);
+  }
+
+  async removeAdmin(id: number, actor: AuthenticatedUser): Promise<void> {
+    const target = await this.adminRepository.findOne({ where: { id } });
+    if (!target) {
+      throw new NotFoundException('Administrador não encontrado.');
+    }
+
+    if (target.nivel === AdminLevel.SUPER_ADMIN) {
+      throw new ForbiddenException('Não é permitido alterar ou remover o Super Administrador.');
+    }
+
+    if (target.id === actor.id) {
+      throw new BadRequestException('Você não pode excluir a sua própria conta.');
+    }
+
+    const actorRank = this.getActorRank(actor);
+    if (ADMIN_LEVEL_RANK[target.nivel] >= actorRank) {
+      throw new ForbiddenException(
+        'Você não tem hierarquia suficiente para remover este administrador.',
+      );
+    }
+
+    await this.adminRepository.remove(target);
+  }
+
+  private getActorRank(actor: AuthenticatedUser): number {
+    if (actor.role === Role.SUPER_ADMIN) {
+      return ADMIN_LEVEL_RANK[AdminLevel.SUPER_ADMIN];
+    }
+    return ADMIN_LEVEL_RANK[actor.adminNivel ?? AdminLevel.VISUALIZADOR];
+  }
+
+  private validateAssignablePermissions(
+    permissoes: AdminPermission[],
+    actor: AuthenticatedUser,
+  ): AdminPermission[] {
+    const unicas = Array.from(new Set(permissoes));
+    if (actor.role === Role.SUPER_ADMIN) {
+      return unicas;
+    }
+
+    const actorPerms = new Set(actor.permissoes ?? []);
+    const naoPermitidas = unicas.filter((p) => !actorPerms.has(p));
+    if (naoPermitidas.length > 0) {
+      throw new ForbiddenException(
+        `Você não pode conceder permissões que não possui: ${naoPermitidas.join(', ')}`,
+      );
+    }
+
+    return unicas;
+  }
+}

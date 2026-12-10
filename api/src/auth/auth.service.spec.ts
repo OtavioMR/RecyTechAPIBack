@@ -1,18 +1,111 @@
+import { UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { Test, TestingModule } from '@nestjs/testing';
+import * as bcrypt from 'bcrypt';
+import { CatadorService } from '../catador/catador.service';
+import { AdminService } from '../admin/admin.service';
+import { AdminLevel } from '../admin/enums/admin-level.enum';
+import { ALL_ADMIN_PERMISSIONS } from '../admin/enums/admin-permission.enum';
+import { UsuarioService } from '../Usuario/service/usuario.service';
 import { AuthService } from './auth.service';
+import { Role } from './enums/role.enum';
+
+jest.mock('bcrypt', () => ({
+  compare: jest.fn(),
+}));
 
 describe('AuthService', () => {
   let service: AuthService;
 
+  const mockUsuarioService = { findByEmailWithPassword: jest.fn() };
+  const mockCatadorService = { findByEmailWithPassword: jest.fn() };
+  const mockAdminService = { findByEmailWithPassword: jest.fn() };
+  const mockJwtService = { sign: jest.fn().mockReturnValue('jwt.token.mock') };
+
   beforeEach(async () => {
+    jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
-      providers: [AuthService],
+      providers: [
+        AuthService,
+        { provide: UsuarioService, useValue: mockUsuarioService },
+        { provide: CatadorService, useValue: mockCatadorService },
+        { provide: AdminService, useValue: mockAdminService },
+        { provide: JwtService, useValue: mockJwtService },
+      ],
     }).compile();
 
     service = module.get<AuthService>(AuthService);
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
+  it('deve autenticar morador e emitir JWT com role usuario sem expor senha', async () => {
+    mockUsuarioService.findByEmailWithPassword.mockResolvedValue({
+      emailUsuario: 'maria@recytech.com',
+      usuario: {
+        id: 10,
+        nomeCompleto: 'Maria',
+        nomeUsuario: 'maria',
+        senha: 'hash',
+      },
+    });
+    (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+
+    const res = await service.loginUsuario('maria@recytech.com', '123456');
+
+    expect(mockJwtService.sign).toHaveBeenCalledWith({ sub: 10, role: Role.USUARIO });
+    expect(res.access_token).toBe('jwt.token.mock');
+    expect((res.usuario as Record<string, unknown>).senha).toBeUndefined();
+  });
+
+  it('deve autenticar catador gravando catador.id (e não dadosCatador.id) no sub do JWT', async () => {
+    mockCatadorService.findByEmailWithPassword.mockResolvedValue({
+      id: 99,
+      email: 'carlos@recytech.com',
+      catador: {
+        id: 42,
+        nomeCompleto: 'Carlos',
+        nomeUsuario: 'carlos',
+        senha: 'hash',
+      },
+    });
+    (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+
+    const res = await service.loginCatador('carlos@recytech.com', '123456');
+
+    expect(mockJwtService.sign).toHaveBeenCalledWith({ sub: 42, role: Role.CATADOR });
+    expect(res.catador.id).toBe(42);
+    expect((res.catador as Record<string, unknown>).senha).toBeUndefined();
+  });
+
+  it('deve lançar UnauthorizedException com mensagem genérica para credenciais inválidas', async () => {
+    mockCatadorService.findByEmailWithPassword.mockResolvedValue(null);
+    await expect(service.loginCatador('x@x.com', '123')).rejects.toThrow(UnauthorizedException);
+
+    mockUsuarioService.findByEmailWithPassword.mockResolvedValue({
+      emailUsuario: 'maria@recytech.com',
+      usuario: { id: 1, senha: 'hash' },
+    });
+    (bcrypt.compare as jest.Mock).mockResolvedValue(false);
+    await expect(service.loginUsuario('maria@recytech.com', 'errada')).rejects.toThrow(
+      UnauthorizedException,
+    );
+  });
+
+  it('deve autenticar Super Administrador e emitir JWT com role super_admin', async () => {
+    mockAdminService.findByEmailWithPassword.mockResolvedValue({
+      id: 1,
+      nomeCompleto: 'Otávio Monteiro Rodrigues',
+      email: 'otavvioo11@gmail.com',
+      senha: 'hash',
+      nivel: AdminLevel.SUPER_ADMIN,
+      permissoes: ALL_ADMIN_PERMISSIONS,
+      ativo: true,
+    });
+    (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+
+    const res = await service.loginAdmin('otavvioo11@gmail.com', 'senha123');
+
+    expect(mockJwtService.sign).toHaveBeenCalledWith({ sub: 1, role: Role.SUPER_ADMIN });
+    expect(res.administrador.role).toBe(Role.SUPER_ADMIN);
+    expect((res.administrador as Record<string, unknown>).senha).toBeUndefined();
   });
 });

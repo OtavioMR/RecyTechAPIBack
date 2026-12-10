@@ -1,24 +1,24 @@
-import { identity } from "rxjs";
-import { Catador } from "src/catador/entity/catador.entity";
-import { Column, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from "typeorm";
+import { Column, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
+import { Catador } from '../../catador/entity/catador.entity';
 
-@Entity('Veiculo-Catador')
-export class VeiculoCatador{
-    @PrimaryGeneratedColumn()
-    id: number;
+/**
+ * Veículo cadastrado por um Catador (necessário ao menos 1 para aceitar coletas).
+ */
+@Entity('veiculos_catador')
+export class VeiculoCatador {
+  @PrimaryGeneratedColumn()
+  id: number;
 
-    @Column({unique: true})
-    placa: string;
+  @Column({ unique: true })
+  placa: string;
 
-    @Column()
-    modelo: string;
+  @Column()
+  modelo: string;
 
-    @Column()
-    porte: string; //tipo de veículo
+  @Column()
+  porte: string;
 
-    @ManyToOne(() => Catador, catador => catador.veiculoCatador)
-    @JoinColumn()
-    catador: Catador;
-
-
+  @ManyToOne(() => Catador, (catador) => catador.veiculos, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'id_catador' })
+  catador: Catador;
 }

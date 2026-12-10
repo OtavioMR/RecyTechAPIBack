@@ -1,80 +1,95 @@
-import { Controller, Get, Post, Body, Param, Put, Patch, Delete, UseGuards, Request } from '@nestjs/common';
-import { UsuarioService } from '../service/usuario.service';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { Roles } from '../../auth/decorators/roles.decorator';
+import { Role } from '../../auth/enums/role.enum';
+import { RolesGuard } from '../../auth/guards/roles.guard';
+import type { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
+import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { CreateUsuarioDto } from '../dto/create-usuario.dto';
 import { UpdateUsuarioDto } from '../dto/update-usuario.dto';
-import { JwtAuthGuard } from 'src/auth/jwt-auth.guard';
-import { ApiBearerAuth, ApiTags, ApiOperation, ApiResponse, ApiBody } from '@nestjs/swagger';
+import { UsuarioService } from '../service/usuario.service';
 
-@ApiBearerAuth('access-token')
-@ApiTags('Usuario')
-@Controller('usuario')
+/**
+ * Controller de Moradores (Usuários).
+ * Rotas autenticadas operam exclusivamente sobre o próprio usuário do token (`/me`),
+ * eliminando riscos de BOLA/IDOR.
+ */
+@ApiTags('Moradores (Usuários)')
+@Controller('usuarios')
 export class UsuarioController {
-  constructor(private readonly usuarioService: UsuarioService) { }
+  constructor(private readonly usuarioService: UsuarioService) {}
 
+  /**
+   * Cadastra um novo morador na plataforma.
+   */
+  @Post()
   @ApiOperation({
-    summary: 'Cria um novo usuário',
-    description: 'Cadastra um novo usuário no sistema com nome, email e senha.'
+    summary: 'Cadastrar novo morador',
+    description: 'Cria uma conta de morador com nome completo, usuário, e-mail e senha.',
   })
-  @ApiBody({
-    description: 'Dados necessários para criar o usuário',
-    schema: {
-      example: {
-        nomeCompleto: 'Teste da Silva',
-        nomeUsuario: 'Teste123',
-        senha: 'senha123',
-        email: 'teste@gmail.com'
-      }
-    }
-  })
-  @ApiResponse({ status: 201, description: 'Usuário criado com sucesso.' })
-  @Post('create')
+  @ApiResponse({ status: 201, description: 'Morador cadastrado com sucesso.' })
+  @ApiResponse({ status: 400, description: 'Dados inválidos.' })
+  @ApiResponse({ status: 409, description: 'E-mail ou nome de usuário já cadastrado.' })
   create(@Body() dto: CreateUsuarioDto) {
     return this.usuarioService.create(dto);
   }
 
-  @UseGuards(JwtAuthGuard)
-  @ApiOperation({
-    summary: 'Lista todos os usuários',
-    description: 'Retorna uma lista completa dos usuários cadastrados.'
-  })
-  @ApiResponse({ status: 200, description: 'Lista retornada com sucesso.' })
-  @Get('todos')
-  findAll() {
-    return this.usuarioService.findAll();
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @ApiOperation({
-    summary: 'Retorna o usuário logado',
-    description: 'Busca o usuário baseado no token JWT atual.'
-  })
-  @ApiResponse({ status: 200, description: 'Usuário encontrado.' })
-  @Get('usuario-logado')
-  findOne(@Request() req) {
-    return this.usuarioService.findOne(req.user.id);
-  }
-
-  @ApiOperation({ summary: 'Atualiza um usuário pelo ID' })
-  @Put(':id')
-  update(@Param('id') id: number, @Body() dto: UpdateUsuarioDto) {
-    return this.usuarioService.update(id, dto);
-  }
-
-  @Patch(':id')
-  patch(@Param('id') id: number, @Body() dto: UpdateUsuarioDto) {
-    return this.usuarioService.update(id, dto);
-  }
-
-  @Delete(':id')
-  remove(@Param('id') id: number) {
-    return this.usuarioService.remove(id);
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @ApiOperation({ summary: 'Retorna dados do usuário autenticado' })
+  /**
+   * Retorna o perfil completo do morador autenticado.
+   */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.USUARIO)
   @Get('me')
-  async me(@Request() req: any) {
-    return this.usuarioService.findOne(req.user.id);
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Meu perfil de morador' })
+  @ApiResponse({ status: 200, description: 'Perfil retornado com sucesso.' })
+  @ApiResponse({ status: 401, description: 'Não autenticado.' })
+  @ApiResponse({ status: 403, description: 'Acesso restrito a moradores.' })
+  getProfile(@CurrentUser() user: AuthenticatedUser) {
+    return this.usuarioService.findOne(user.id);
+  }
+
+  /**
+   * Atualiza os dados do morador autenticado.
+   */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.USUARIO)
+  @Patch('me')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Atualizar meu perfil de morador' })
+  @ApiResponse({ status: 200, description: 'Perfil atualizado com sucesso.' })
+  @ApiResponse({ status: 400, description: 'Dados inválidos.' })
+  @ApiResponse({ status: 401, description: 'Não autenticado.' })
+  @ApiResponse({ status: 403, description: 'Acesso restrito a moradores.' })
+  @ApiResponse({ status: 409, description: 'E-mail ou nome de usuário já em uso.' })
+  updateProfile(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateUsuarioDto) {
+    return this.usuarioService.update(user.id, dto);
+  }
+
+  /**
+   * Exclui permanentemente a conta do morador autenticado.
+   */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.USUARIO)
+  @Delete('me')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Excluir minha conta de morador' })
+  @ApiResponse({ status: 204, description: 'Conta removida com sucesso.' })
+  @ApiResponse({ status: 401, description: 'Não autenticado.' })
+  @ApiResponse({ status: 403, description: 'Acesso restrito a moradores.' })
+  removeProfile(@CurrentUser() user: AuthenticatedUser) {
+    return this.usuarioService.remove(user.id);
   }
 }
-

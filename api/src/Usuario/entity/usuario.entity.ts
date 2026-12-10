@@ -1,9 +1,14 @@
-import { Entity, PrimaryGeneratedColumn, Column, OneToOne, OneToMany } from 'typeorm';
+import { Exclude } from 'class-transformer';
+import { Column, Entity, OneToMany, OneToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { DadosUsuario } from '../../Dados-Usuario/entity/dados-usuario.entity';
 import { EnderecoUsuario } from '../../endereco-usuario/entity/endereco-usuario.entity';
-import { Pedido } from 'src/pedido/entity/pedido.entity';
+import { Pedido } from '../../pedido/entity/pedido.entity';
 
-@Entity('Usuario')
+/**
+ * Entidade que representa um Morador (gerador de resíduos recicláveis).
+ * A coluna `senha` possui `select: false` e `@Exclude()` para jamais vazar em respostas JSON.
+ */
+@Entity('usuarios')
 export class Usuario {
   @PrimaryGeneratedColumn()
   id: number;
@@ -14,15 +19,16 @@ export class Usuario {
   @Column({ unique: true })
   nomeUsuario: string;
 
-  @Column()
+  @Exclude()
+  @Column({ select: false })
   senha: string;
 
   @OneToOne(() => DadosUsuario, (dadosUsuario) => dadosUsuario.usuario)
   dadosUsuario: DadosUsuario;
 
   @OneToMany(() => EnderecoUsuario, (enderecoUsuario) => enderecoUsuario.usuario)
-  enderecoUsuario: EnderecoUsuario;
+  enderecos: EnderecoUsuario[];
 
   @OneToMany(() => Pedido, (pedido) => pedido.usuario)
-  pedido: Pedido;
+  pedidos: Pedido[];
 }

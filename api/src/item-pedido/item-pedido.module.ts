@@ -1,9 +1,9 @@
 import { Module } from '@nestjs/common';
-import { ItemPedidoController } from './item-pedido.controller';
-import { ItemPedidoService } from './item-pedido.service';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { ItemPedido } from './entity/itemPedido.entity';
 
 @Module({
-  controllers: [ItemPedidoController],
-  providers: [ItemPedidoService]
+  imports: [TypeOrmModule.forFeature([ItemPedido])],
+  exports: [TypeOrmModule],
 })
 export class ItemPedidoModule {}

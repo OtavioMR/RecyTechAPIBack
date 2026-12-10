@@ -1,54 +1,93 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
-import { ConfigService } from '@nestjs/config';
 import { UsuarioService } from '../Usuario/service/usuario.service';
-import { CatadorService } from 'src/catador/catador.service';
+import { AdminService } from '../admin/admin.service';
+import { AdminLevel } from '../admin/enums/admin-level.enum';
+import { ALL_ADMIN_PERMISSIONS } from '../admin/enums/admin-permission.enum';
+import { CatadorService } from '../catador/catador.service';
+import { Role } from './enums/role.enum';
+import { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 
+export interface JwtPayload {
+  sub: number;
+  role: Role;
+}
+
+/**
+ * Estratégia Passport JWT responsável por validar o token Bearer
+ * e popular `request.user` com o perfil e ID corretos.
+ */
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
-    private configService: ConfigService,
-    private usuarioService: UsuarioService,
-    private catadorService: CatadorService,
+    configService: ConfigService,
+    private readonly usuarioService: UsuarioService,
+    private readonly catadorService: CatadorService,
+    private readonly adminService: AdminService,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: configService.get<string>('JWT_SECRET'),
+      secretOrKey: configService.getOrThrow<string>('JWT_SECRET'),
     });
   }
 
-  async validate(payload: any) {
-
-
-    // Verifica o tipo de usuário
-    if (payload.role === 'usuario') {
-
-      // payload: { sub: id, email: email }
-      const usuario = await this.usuarioService.findOne(payload.sub);
+  /**
+   * Valida o payload decodificado e garante que a conta ainda existe no banco.
+   * Converte qualquer conta ausente em `401 Unauthorized` (nunca `404`).
+   */
+  async validate(payload: JwtPayload): Promise<AuthenticatedUser> {
+    if (payload.role === Role.USUARIO) {
+      const usuario = await this.usuarioService.findByIdOrNull(payload.sub);
       if (!usuario) {
-        throw new UnauthorizedException('Catador não encontrado');
+        throw new UnauthorizedException('Token inválido ou usuário não encontrado.');
       }
 
-      const { senha, ...result } = usuario; // não retorna a senha
-      return { ...result, role: 'usuario' } // isso será injetado em req.user
-
+      return {
+        id: usuario.id,
+        nomeCompleto: usuario.nomeCompleto,
+        nomeUsuario: usuario.nomeUsuario,
+        role: Role.USUARIO,
+      };
     }
 
-
-
-    // Verifica se o usuário é um catador
-    if (payload.role === 'catador') {
-      const catador = await this.catadorService.findOne(payload.sub);
+    if (payload.role === Role.CATADOR) {
+      const catador = await this.catadorService.findByIdOrNull(payload.sub);
       if (!catador) {
-        throw new UnauthorizedException('Catador não encontrado');
+        throw new UnauthorizedException('Token inválido ou catador não encontrado.');
       }
 
-      const { senha, ...result } = catador;
-      return { ...result, role: 'catador' };
+      return {
+        id: catador.id,
+        nomeCompleto: catador.nomeCompleto,
+        nomeUsuario: catador.nomeUsuario,
+        role: Role.CATADOR,
+      };
     }
 
-    throw new UnauthorizedException('Tipo de usuário inválido no token');
+    if (payload.role === Role.ADMIN || payload.role === Role.SUPER_ADMIN) {
+      const admin = await this.adminService.findByIdOrNull(payload.sub);
+      if (!admin || !admin.ativo) {
+        throw new UnauthorizedException('Token inválido ou administrador inativo.');
+      }
+
+      const role = admin.nivel === AdminLevel.SUPER_ADMIN ? Role.SUPER_ADMIN : Role.ADMIN;
+      const permissoes =
+        admin.nivel === AdminLevel.SUPER_ADMIN ? [...ALL_ADMIN_PERMISSIONS] : admin.permissoes;
+
+      return {
+        id: admin.id,
+        nomeCompleto: admin.nomeCompleto,
+        nomeUsuario: admin.email,
+        email: admin.email,
+        role,
+        adminNivel: admin.nivel,
+        permissoes,
+      };
+    }
+
+    throw new UnauthorizedException('Papel de usuário inválido no token.');
   }
 }

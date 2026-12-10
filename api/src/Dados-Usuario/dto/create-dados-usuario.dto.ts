@@ -1,4 +1,1 @@
-export class CreateDadosUsuarioDto {
-  cpf: string;
-  telefone: string;
-}
+export { UpdateDadosUsuarioDto as CreateDadosUsuarioDto } from './update-dados-usuario';

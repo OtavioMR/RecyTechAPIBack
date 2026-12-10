@@ -1,57 +1,55 @@
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { DadosUsuario } from '../entity/dados-usuario.entity';
-import { CreateDadosUsuarioDto } from '../dto/create-dados-usuario.dto';
 import { UpdateDadosUsuarioDto } from '../dto/update-dados-usuario';
-import { Usuario } from '../../Usuario/entity/usuario.entity';
+import { DadosUsuario } from '../entity/dados-usuario.entity';
 
+/**
+ * Serviço para consulta e atualização dos dados de contato do Morador autenticado.
+ */
 @Injectable()
 export class DadosUsuarioService {
   constructor(
     @InjectRepository(DadosUsuario)
-    private dadosUsuarioRepository: Repository<DadosUsuario>,
-    @InjectRepository(Usuario)
-    private usuarioRepository: Repository<Usuario>,
-  ) { }
+    private readonly dadosRepository: Repository<DadosUsuario>,
+  ) {}
 
-  // READ ALL
-  findAll() {
-    return this.dadosUsuarioRepository.find({ relations: ['usuario'] });
-  }
-
-  // READ ONE
-  async findOne(id: number) {
-    const dados = await this.dadosUsuarioRepository.findOne({
-      where: { id },
-      relations: ['usuario'],
-    });
-    if (!dados) throw new NotFoundException('Dados do usuário não encontrados');
-    return dados;
-  }
-
-  // UPDATE parcial dos dados do usuário
-  async updateDados(updateDto: Partial<CreateDadosUsuarioDto>, usuarioId: number) {
-    // Busca os dados já existentes
-    const dados = await this.dadosUsuarioRepository.findOne({
+  /**
+   * Retorna os dados de contato vinculados ao morador autenticado.
+   */
+  async findByUsuarioId(usuarioId: number): Promise<DadosUsuario> {
+    const dados = await this.dadosRepository.findOne({
       where: { usuario: { id: usuarioId } },
-      relations: ['usuario'], // garante que a relação venha carregada
     });
 
     if (!dados) {
-      throw new NotFoundException('Dados do usuário não encontrados');
+      throw new NotFoundException('Dados de contato do morador não encontrados.');
     }
 
-    // Atualiza apenas os campos enviados (cpf, telefone, etc.)
-    Object.assign(dados, updateDto);
-
-    return this.dadosUsuarioRepository.save(dados);
+    return dados;
   }
 
-  // DELETE
-  async remove(id: number) {
-    const dados = await this.findOne(id);
-    return this.dadosUsuarioRepository.remove(dados);
-  }
+  /**
+   * Atualiza explicitamente telefone e/ou e-mail do morador logado,
+   * prevenindo Mass Assignment e conflito de e-mails duplicados.
+   */
+  async updateDados(dto: UpdateDadosUsuarioDto, usuarioId: number): Promise<DadosUsuario> {
+    const dados = await this.findByUsuarioId(usuarioId);
 
+    if (dto.emailUsuario !== undefined && dto.emailUsuario !== dados.emailUsuario) {
+      const emailEmUso = await this.dadosRepository.findOne({
+        where: { emailUsuario: dto.emailUsuario },
+      });
+      if (emailEmUso && emailEmUso.id !== dados.id) {
+        throw new ConflictException('Este e-mail já está em uso por outra conta.');
+      }
+      dados.emailUsuario = dto.emailUsuario;
+    }
+
+    if (dto.telefone !== undefined) {
+      dados.telefone = dto.telefone;
+    }
+
+    return this.dadosRepository.save(dados);
+  }
 }

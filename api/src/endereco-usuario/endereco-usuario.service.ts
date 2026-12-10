@@ -1,38 +1,96 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { In } from 'typeorm';
-import { EnderecoUsuario } from './entity/endereco-usuario.entity';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Usuario } from 'src/Usuario/entity/usuario.entity';
 import { Repository } from 'typeorm';
+import { Usuario } from '../Usuario/entity/usuario.entity';
 import { CreateEnderecoUsuarioDto } from './dto/create-endereco-usuario.dto';
-import { DadosUsuario } from 'src/Dados-Usuario/entity/dados-usuario.entity';
+import { UpdateEnderecoUsuarioDto } from './dto/update-endereco-usuario.dto';
+import { EnderecoUsuario } from './entity/endereco-usuario.entity';
 
+/**
+ * Serviço para gerenciamento dos endereços de coleta do Morador,
+ * garantindo isolamento estrito de propriedade (BOLA/IDOR protection).
+ */
 @Injectable()
 export class EnderecoUsuarioService {
-    constructor(
-        @InjectRepository(EnderecoUsuario)
-        private enderecoUsuarioRepository: Repository<EnderecoUsuario>,
-        @InjectRepository(Usuario)
-        private usuarioRepository: Repository<Usuario>,
-    ) { }
+  constructor(
+    @InjectRepository(EnderecoUsuario)
+    private readonly enderecoRepository: Repository<EnderecoUsuario>,
+  ) {}
 
-    async create(createDto: CreateEnderecoUsuarioDto, usuarioId: number) {
-        const usuario = await this.usuarioRepository.findOne({ where: {id: usuarioId} });
-        if (!usuario) throw new Error('Usuário não encontrado');
+  /**
+   * Cadastra um novo endereço associado ao morador autenticado.
+   */
+  async create(dto: CreateEnderecoUsuarioDto, usuarioId: number): Promise<EnderecoUsuario> {
+    const endereco = this.enderecoRepository.create({
+      logradouro: dto.logradouro,
+      numero: dto.numero,
+      complemento: dto.complemento,
+      bairro: dto.bairro,
+      cidade: dto.cidade,
+      estado: dto.estado.toUpperCase(),
+      cep: dto.cep,
+      usuario: { id: usuarioId } as Usuario,
+    });
 
-        const endereco = this.enderecoUsuarioRepository.create({ ...createDto, usuario });
-        return this.enderecoUsuarioRepository.save(endereco);
+    return this.enderecoRepository.save(endereco);
+  }
+
+  /**
+   * Lista todos os endereços pertencentes ao morador autenticado.
+   */
+  async findByUsuarioId(usuarioId: number): Promise<EnderecoUsuario[]> {
+    return this.enderecoRepository.find({
+      where: { usuario: { id: usuarioId } },
+      order: { id: 'ASC' },
+    });
+  }
+
+  /**
+   * Busca um endereço pelo ID validando que pertence ao morador autenticado.
+   */
+  async findOneByOwner(id: number, usuarioId: number): Promise<EnderecoUsuario> {
+    const endereco = await this.enderecoRepository.findOne({
+      where: { id },
+      relations: ['usuario'],
+    });
+
+    if (!endereco) {
+      throw new NotFoundException('Endereço não encontrado.');
     }
 
-    async findAll() {
-        return this.enderecoUsuarioRepository.find({ relations: ['usuario'] });
+    if (endereco.usuario.id !== usuarioId) {
+      throw new ForbiddenException('Você não tem permissão para acessar este endereço.');
     }
 
-    async findByUsuarioId(usuarioId: number) {
-        const endereco = await this.enderecoUsuarioRepository.find({
-            where: { usuario: { id: usuarioId } },
-            relations: ['usuario'],
-        });
-        return endereco;
-    }
+    return endereco;
+  }
+
+  /**
+   * Atualiza explicitamente os campos permitidos de um endereço do morador.
+   */
+  async update(
+    id: number,
+    dto: UpdateEnderecoUsuarioDto,
+    usuarioId: number,
+  ): Promise<EnderecoUsuario> {
+    const endereco = await this.findOneByOwner(id, usuarioId);
+
+    if (dto.logradouro !== undefined) endereco.logradouro = dto.logradouro;
+    if (dto.numero !== undefined) endereco.numero = dto.numero;
+    if (dto.complemento !== undefined) endereco.complemento = dto.complemento;
+    if (dto.bairro !== undefined) endereco.bairro = dto.bairro;
+    if (dto.cidade !== undefined) endereco.cidade = dto.cidade;
+    if (dto.estado !== undefined) endereco.estado = dto.estado.toUpperCase();
+    if (dto.cep !== undefined) endereco.cep = dto.cep;
+
+    return this.enderecoRepository.save(endereco);
+  }
+
+  /**
+   * Remove um endereço pertencente ao morador autenticado.
+   */
+  async remove(id: number, usuarioId: number): Promise<void> {
+    const endereco = await this.findOneByOwner(id, usuarioId);
+    await this.enderecoRepository.remove(endereco);
+  }
 }

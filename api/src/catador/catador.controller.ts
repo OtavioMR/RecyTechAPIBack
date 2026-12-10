@@ -1,23 +1,77 @@
-import { Body, Controller, Post, Get, Param} from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { Role } from '../auth/enums/role.enum';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CatadorService } from './catador.service';
 import { CreateCatadorDto } from './dto/create-catador.dto';
+import { UpdateCatadorDto } from './dto/update-catador.dto';
 
-@Controller('catador')
+/**
+ * Controller de Catadores.
+ * Rotas autenticadas operam exclusivamente sobre o perfil do catador logado (`/me`).
+ */
+@ApiTags('Catadores')
+@Controller('catadores')
 export class CatadorController {
-    constructor(private readonly catadorService: CatadorService) {}
+  constructor(private readonly catadorService: CatadorService) {}
 
-    @Post('cadastro')
-    create(@Body() dto: CreateCatadorDto) {
-        return this.catadorService.create(dto);
-    }
+  @Post()
+  @ApiOperation({
+    summary: 'Cadastrar novo catador',
+    description: 'Cria uma conta de catador parceiro com nome, usuário, e-mail e senha.',
+  })
+  @ApiResponse({ status: 201, description: 'Catador cadastrado com sucesso.' })
+  @ApiResponse({ status: 400, description: 'Dados inválidos.' })
+  @ApiResponse({ status: 409, description: 'E-mail ou nome de usuário já cadastrado.' })
+  create(@Body() dto: CreateCatadorDto) {
+    return this.catadorService.create(dto);
+  }
 
-    @Get('listar-catadores')
-    findAll(){
-        return this.catadorService.findAll();
-    }
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.CATADOR)
+  @Get('me')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Meu perfil de catador' })
+  @ApiResponse({ status: 200, description: 'Perfil do catador retornado com sucesso.' })
+  @ApiResponse({ status: 401, description: 'Não autenticado.' })
+  @ApiResponse({ status: 403, description: 'Acesso restrito a catadores.' })
+  getProfile(@CurrentUser() user: AuthenticatedUser) {
+    return this.catadorService.findOne(user.id);
+  }
 
-    @Get('listar-catador/:id')
-    findOne(@Param('id') id:number){
-        return this.catadorService.findOne(id);
-    }
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.CATADOR)
+  @Patch('me')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Atualizar meu perfil de catador' })
+  @ApiResponse({ status: 200, description: 'Perfil atualizado com sucesso.' })
+  @ApiResponse({ status: 409, description: 'E-mail ou nome de usuário já em uso.' })
+  updateProfile(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateCatadorDto) {
+    return this.catadorService.update(user.id, dto);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.CATADOR)
+  @Delete('me')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Excluir minha conta de catador' })
+  @ApiResponse({ status: 204, description: 'Conta removida com sucesso.' })
+  removeProfile(@CurrentUser() user: AuthenticatedUser) {
+    return this.catadorService.remove(user.id);
+  }
 }

@@ -1,42 +1,54 @@
-import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DadosCatador } from './entity/dados-catador.entity';
 import { Repository } from 'typeorm';
-import { CreateCatadorDto } from 'src/catador/dto/create-catador.dto';
-import { Catador } from 'src/catador/entity/catador.entity';
-import { CreateDadosCatadorDto } from './dto/create-dadosCatadot.dto';
-import { NotFoundError } from 'rxjs';
 import { UpdateDadosCatadorDto } from './dto/update-dadosCatador.dto';
+import { DadosCatador } from './entity/dados-catador.entity';
 
+/**
+ * Serviço para consulta e atualização dos dados de contato do Catador autenticado.
+ */
 @Injectable()
 export class DadosCatadorService {
-    constructor(
-        @InjectRepository(DadosCatador)
-        private dadosCatadorRepository: Repository<DadosCatador>,
-        @InjectRepository(Catador)
-        private catadorRepository: Repository<Catador>,
-    ) {}
+  constructor(
+    @InjectRepository(DadosCatador)
+    private readonly dadosRepository: Repository<DadosCatador>,
+  ) {}
 
-    async atualizarDados(updateDto: Partial<UpdateDadosCatadorDto>, catadorId: number){
-        const dados = await this.dadosCatadorRepository.findOne({
-            where: {catador: {id: catadorId}},
-            relations: ['catador'], // garante que a relação venha carregada
-        });
+  /**
+   * Retorna os dados de contato vinculados ao catador autenticado.
+   */
+  async findByCatadorId(catadorId: number): Promise<DadosCatador> {
+    const dados = await this.dadosRepository.findOne({
+      where: { catador: { id: catadorId } },
+    });
 
-
-        if(!dados){
-            throw new NotFoundException('Usuário não encontrado');
-        }
-
-        if(dados.cpf !== updateDto.cpf) throw new UnauthorizedException('Não é possível mudar seu CPF');
-
-          // Atualiza apenas os campos enviados (cpf, telefone, etc.)
-          Object.assign(dados, updateDto);
-          return this.dadosCatadorRepository.save(dados);
-
+    if (!dados) {
+      throw new NotFoundException('Dados de contato do catador não encontrados.');
     }
 
-    findAll(){
-        return this.dadosCatadorRepository.find({relations: ['catador']});
+    return dados;
+  }
+
+  /**
+   * Atualiza telefone e/ou e-mail do catador autenticado de forma explícita.
+   */
+  async atualizarDados(dto: UpdateDadosCatadorDto, catadorId: number): Promise<DadosCatador> {
+    const dados = await this.findByCatadorId(catadorId);
+
+    if (dto.email !== undefined && dto.email !== dados.email) {
+      const emailEmUso = await this.dadosRepository.findOne({
+        where: { email: dto.email },
+      });
+      if (emailEmUso && emailEmUso.id !== dados.id) {
+        throw new ConflictException('Este e-mail já está em uso por outro catador.');
+      }
+      dados.email = dto.email;
     }
+
+    if (dto.telefone !== undefined) {
+      dados.telefone = dto.telefone;
+    }
+
+    return this.dadosRepository.save(dados);
+  }
 }

@@ -1,23 +1,24 @@
-import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn } from "typeorm";
-import { Pedido } from "src/pedido/entity/pedido.entity";
-import { TipoLixo } from "src/tipo-lixo/entity/tipoLixo.entity";
+import { Column, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
+import { Pedido } from '../../pedido/entity/pedido.entity';
+import { TipoLixo } from '../../tipo-lixo/entity/tipoLixo.entity';
+import { QuantidadeItem } from '../enums/quantidade-item.enum';
 
-@Entity('item_pedido')
+/**
+ * Item individual de um pedido de coleta (tipo de material + volume estimado).
+ */
+@Entity('itens_pedido')
 export class ItemPedido {
   @PrimaryGeneratedColumn()
   id: number;
 
-  // 🔹 Quantidade categorizada (pouco, médio, muito)
-  @Column({ type: 'enum', enum: ['pouco', 'medio', 'muito'] })
-  quantidade: 'pouco' | 'medio' | 'muito';
+  @Column({ type: 'enum', enum: QuantidadeItem })
+  quantidade: QuantidadeItem;
 
-  // 🔹 Tipo de lixo (ex: papel, plástico, vidro)
   @ManyToOne(() => TipoLixo, { eager: true })
-  @JoinColumn({ name: 'idTipoLixo' })
+  @JoinColumn({ name: 'id_tipo_lixo' })
   tipoLixo: TipoLixo;
 
-  // 🔹 Pedido ao qual esse item pertence
-  @ManyToOne(() => Pedido, pedido => pedido.itens, { onDelete: 'CASCADE' })
-  @JoinColumn({ name: 'idPedido' })
+  @ManyToOne(() => Pedido, (pedido) => pedido.itens, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'id_pedido' })
   pedido: Pedido;
 }

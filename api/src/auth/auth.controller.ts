@@ -1,35 +1,105 @@
-import { Controller, Post, Body, UsePipes, ValidationPipe, HttpCode, HttpStatus, Get, Request, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
-import { LoginUsuarioDto } from './dto/loginUsuario.dto';
-import { JwtAuthGuard } from './jwt-auth.guard';
-import { Req } from '@nestjs/common/decorators/http/route-params.decorator';
-import { validate } from 'class-validator';
+import { CurrentUser } from './decorators/current-user.decorator';
+import { LoginAdminDto } from './dto/loginAdmin.dto';
 import { LoginCatadorDto } from './dto/loginCatador.dto';
+import { LoginUsuarioDto } from './dto/loginUsuario.dto';
+import type { AuthenticatedUser } from './interfaces/authenticated-user.interface';
+import { JwtAuthGuard } from './jwt-auth.guard';
 
+const AUTH_THROTTLE_LIMIT = process.env.NODE_ENV === 'test' ? 10_000 : 10;
+
+/**
+ * Controller de autenticação (login de moradores/catadores e consulta do usuário autenticado).
+ */
+@ApiTags('Autenticação')
 @Controller('auth')
 export class AuthController {
-  constructor(private authService: AuthService) {}
+  constructor(private readonly authService: AuthService) {}
 
-
-  //Login Usuário
+  /**
+   * Autentica um Morador (Usuário) e retorna seu token JWT.
+   */
   @Post('login/usuario')
   @HttpCode(HttpStatus.OK)
-  @UsePipes(new ValidationPipe({ whitelist: true }))
+  @Throttle({ default: { limit: AUTH_THROTTLE_LIMIT, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Login de Morador (Usuário)',
+    description: 'Autentica um morador por e-mail e senha e retorna o token JWT.',
+  })
+  @ApiResponse({ status: 200, description: 'Login realizado com sucesso.' })
+  @ApiResponse({ status: 400, description: 'Payload inválido.' })
+  @ApiResponse({ status: 401, description: 'Credenciais inválidas.' })
+  @ApiResponse({ status: 429, description: 'Muitas tentativas de login.' })
   async loginUsuario(@Body() dto: LoginUsuarioDto) {
     return this.authService.loginUsuario(dto.email, dto.senha);
   }
 
-  //Login Catador
+  /**
+   * Autentica um Catador e retorna seu token JWT.
+   */
   @Post('catador/login')
   @HttpCode(HttpStatus.OK)
-  @UsePipes(new ValidationPipe({whitelist: true}))
+  @Throttle({ default: { limit: AUTH_THROTTLE_LIMIT, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Login de Catador',
+    description: 'Autentica um catador por e-mail e senha e retorna o token JWT.',
+  })
+  @ApiResponse({ status: 200, description: 'Login realizado com sucesso.' })
+  @ApiResponse({ status: 400, description: 'Payload inválido.' })
+  @ApiResponse({ status: 401, description: 'Credenciais inválidas.' })
+  @ApiResponse({ status: 429, description: 'Muitas tentativas de login.' })
   async loginCatador(@Body() dto: LoginCatadorDto) {
     return this.authService.loginCatador(dto.email, dto.senha);
   }
 
+  /**
+   * Alias padronizado para login de catador (`POST /auth/login/catador`).
+   */
+  @Post('login/catador')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: AUTH_THROTTLE_LIMIT, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Login de Catador (rota padronizada)',
+    description: 'Autentica um catador por e-mail e senha e retorna o token JWT.',
+  })
+  @ApiResponse({ status: 200, description: 'Login realizado com sucesso.' })
+  @ApiResponse({ status: 401, description: 'Credenciais inválidas.' })
+  async loginCatadorPadrao(@Body() dto: LoginCatadorDto) {
+    return this.authService.loginCatador(dto.email, dto.senha);
+  }
+
+  /**
+   * Autentica um Administrador ou Super Administrador e retorna seu token JWT.
+   */
+  @Post('login/admin')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: AUTH_THROTTLE_LIMIT, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Login de Administrador',
+    description: 'Autentica um administrador (ou Super Administrador) por e-mail e senha e retorna o token JWT.',
+  })
+  @ApiResponse({ status: 200, description: 'Login realizado com sucesso.' })
+  @ApiResponse({ status: 401, description: 'Credenciais inválidas.' })
+  async loginAdmin(@Body() dto: LoginAdminDto) {
+    return this.authService.loginAdmin(dto.email, dto.senha);
+  }
+
+  /**
+   * Retorna os dados básicos e o papel do usuário/catador autenticado pelo token JWT.
+   */
   @UseGuards(JwtAuthGuard)
   @Get('me')
-  me(@Req() req: any) {
-    return req.user; // usuario autenticado
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Perfil do token atual',
+    description: 'Retorna o ID, nome e papel (`usuario` ou `catador`) do token Bearer enviado.',
+  })
+  @ApiResponse({ status: 200, description: 'Dados do usuário autenticado.' })
+  @ApiResponse({ status: 401, description: 'Token ausente ou inválido.' })
+  me(@CurrentUser() user: AuthenticatedUser) {
+    return user;
   }
 }

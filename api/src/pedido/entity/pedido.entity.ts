@@ -1,43 +1,63 @@
 import {
-    Entity,
-    PrimaryGeneratedColumn,
-    Column,
-    ManyToOne,
-    OneToMany,
-    JoinColumn
-} from "typeorm";
-import { Usuario } from "src/Usuario/entity/usuario.entity";
-import { Catador } from "src/catador/entity/catador.entity";
-import { EnderecoUsuario } from "src/endereco-usuario/entity/endereco-usuario.entity";
-import { ItemPedido } from "src/item-pedido/entity/itemPedido.entity";
+  Column,
+  CreateDateColumn,
+  Entity,
+  JoinColumn,
+  ManyToOne,
+  OneToMany,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
+import { Catador } from '../../catador/entity/catador.entity';
+import { EnderecoUsuario } from '../../endereco-usuario/entity/endereco-usuario.entity';
+import { ItemPedido } from '../../item-pedido/entity/itemPedido.entity';
+import { Usuario } from '../../Usuario/entity/usuario.entity';
+import { StatusPedido } from '../enums/status-pedido.enum';
+import { RecusaPedido } from './recusa-pedido.entity';
 
-@Entity('pedido')
+/**
+ * Pedido de coleta de recicláveis criado por um Morador e atendido por um Catador.
+ */
+@Entity('pedidos')
 export class Pedido {
-    @PrimaryGeneratedColumn()
-    id: number;
+  @PrimaryGeneratedColumn()
+  id: number;
 
-    @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
-    dataHora: Date;
+  @Column({ type: 'enum', enum: StatusPedido, default: StatusPedido.PENDENTE })
+  status: StatusPedido;
 
-    @Column({ default: 'pendente' })
-    status: string; // pendente | aceito | concluído | cancelado
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  observacao: string | null;
 
-    // 🔹 Usuário que criou o pedido
-    @ManyToOne(() => Usuario, usuario => usuario.pedido, { eager: true })
-    @JoinColumn({ name: 'idUsuario' })
-    usuario: Usuario;
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  motivoCancelamento: string | null;
 
-    // 🔹 Catador que vai aceitar o pedido
-    @ManyToOne(() => Catador, catador => catador.pedidos, { eager: true, nullable: true })
-    @JoinColumn({ name: 'idCatador' })
-    catador: Catador;
+  @CreateDateColumn()
+  criadoEm: Date;
 
-    // 🔹 Endereço de coleta (relacionado ao usuário)
-    @ManyToOne(() => EnderecoUsuario, { eager: true })
-    @JoinColumn({ name: 'idEndereco' })
-    endereco: EnderecoUsuario;
+  @Column({ type: 'timestamp', nullable: true })
+  aceitoEm: Date | null;
 
-    // 🔹 Lista de tipos e quantidades de lixo (ItemPedido)
-    @OneToMany(() => ItemPedido, itemPedido => itemPedido.pedido, { cascade: true })
-    itens: ItemPedido[];
+  @Column({ type: 'timestamp', nullable: true })
+  concluidoEm: Date | null;
+
+  @Column({ type: 'timestamp', nullable: true })
+  canceladoEm: Date | null;
+
+  @ManyToOne(() => Usuario, (usuario) => usuario.pedidos, { eager: true })
+  @JoinColumn({ name: 'id_usuario' })
+  usuario: Usuario;
+
+  @ManyToOne(() => Catador, (catador) => catador.pedidos, { eager: true, nullable: true })
+  @JoinColumn({ name: 'id_catador' })
+  catador: Catador | null;
+
+  @ManyToOne(() => EnderecoUsuario, { eager: true })
+  @JoinColumn({ name: 'id_endereco' })
+  endereco: EnderecoUsuario;
+
+  @OneToMany(() => ItemPedido, (itemPedido) => itemPedido.pedido, { cascade: true })
+  itens: ItemPedido[];
+
+  @OneToMany(() => RecusaPedido, (recusa) => recusa.pedido)
+  recusas: RecusaPedido[];
 }

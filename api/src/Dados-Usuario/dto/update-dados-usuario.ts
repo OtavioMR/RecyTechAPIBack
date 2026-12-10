@@ -1,4 +1,19 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+
+/**
+ * Dados de contato editáveis pelo Morador autenticado.
+ */
 export class UpdateDadosUsuarioDto {
-  cpf?: string;
+  @ApiPropertyOptional({ example: '(11) 98765-4321', description: 'Telefone de contato para a coleta' })
+  @IsOptional()
+  @IsString()
+  @MinLength(8, { message: 'O telefone deve ter pelo menos 8 caracteres.' })
+  @MaxLength(20)
   telefone?: string;
+
+  @ApiPropertyOptional({ example: 'maria.contato@recytech.com', description: 'Novo e-mail do morador' })
+  @IsOptional()
+  @IsEmail({}, { message: 'Informe um e-mail válido.' })
+  emailUsuario?: string;
 }
