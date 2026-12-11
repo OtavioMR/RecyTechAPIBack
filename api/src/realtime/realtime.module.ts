@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { JWT_ALGORITHM, JWT_ISSUER } from '../auth/jwt.constants';
 import { Catador } from '../catador/entity/catador.entity';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { Pedido } from '../pedido/entity/pedido.entity';
@@ -18,6 +19,8 @@ import { DespachoService } from './despacho.service';
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         secret: config.getOrThrow<string>('JWT_SECRET'),
+        signOptions: { algorithm: JWT_ALGORITHM, issuer: JWT_ISSUER },
+        verifyOptions: { algorithms: [JWT_ALGORITHM], issuer: JWT_ISSUER },
       }),
     }),
     TypeOrmModule.forFeature([Pedido, RecusaPedido, Catador, DadosCatador, VeiculoCatador]),

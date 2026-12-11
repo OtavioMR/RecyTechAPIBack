@@ -7,6 +7,7 @@ import { AdminService } from '../admin/admin.service';
 import { AdminLevel } from '../admin/enums/admin-level.enum';
 import { ALL_ADMIN_PERMISSIONS } from '../admin/enums/admin-permission.enum';
 import { CatadorService } from '../catador/catador.service';
+import { JWT_ALGORITHM, JWT_ISSUER } from './jwt.constants';
 import { Role } from './enums/role.enum';
 import { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 
@@ -30,6 +31,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
+      algorithms: [JWT_ALGORITHM],
+      issuer: JWT_ISSUER,
       secretOrKey: configService.getOrThrow<string>('JWT_SECRET'),
     });
   }

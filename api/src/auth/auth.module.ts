@@ -9,6 +9,7 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { PermissionsGuard } from './guards/permissions.guard';
 import { RolesGuard } from './guards/roles.guard';
+import { JWT_ALGORITHM, JWT_ISSUER } from './jwt.constants';
 import { JwtStrategy } from './jwt.strategy';
 
 @Module({
@@ -25,7 +26,8 @@ import { JwtStrategy } from './jwt.strategy';
         const expiresIn = config.get<string>('JWT_EXPIRES_IN', '1h') as JwtSignOptions['expiresIn'];
         return {
           secret: config.getOrThrow<string>('JWT_SECRET'),
-          signOptions: { expiresIn },
+          signOptions: { expiresIn, algorithm: JWT_ALGORITHM, issuer: JWT_ISSUER },
+          verifyOptions: { algorithms: [JWT_ALGORITHM], issuer: JWT_ISSUER },
         };
       },
     }),
