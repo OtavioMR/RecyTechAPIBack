@@ -10,6 +10,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
 } from 'class-validator';
 
 /**
@@ -63,7 +64,7 @@ export class CreateEnderecoUsuarioDto {
   apelido?: string;
 
   @ApiPropertyOptional({ example: true, description: 'Marca este endereço como favorito' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsBoolean()
   favorito?: boolean;
 

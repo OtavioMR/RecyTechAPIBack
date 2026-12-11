@@ -1,5 +1,12 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
 
 /**
  * Dados de contato editáveis pelo Morador autenticado.
@@ -19,7 +26,7 @@ export class UpdateDadosUsuarioDto {
   senhaAtual?: string;
 
   @ApiPropertyOptional({ example: 'maria.contato@recytech.com', description: 'Novo e-mail do morador' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsEmail({}, { message: 'Informe um e-mail válido.' })
   emailUsuario?: string;
 }

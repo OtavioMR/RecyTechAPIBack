@@ -38,7 +38,7 @@ describe('pedido-privacy.util', () => {
       longitude: -47.06,
     });
     expect(m.observacao).toBeNull();
-    expect(m.usuario).toEqual({ id: 2, nomeCompleto: 'Ana', avatarUrl: null });
+    expect(m.usuario).toEqual({ id: 2, nomeCompleto: 'Ana' });
   });
 
   it('remove a localização do catador para payloads de WS/HTTP', () => {

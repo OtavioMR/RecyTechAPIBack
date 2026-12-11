@@ -80,7 +80,14 @@ describe('Hardening — REC-13, REC-29, REC-30 (E2E)', () => {
     const res = await request(server)
       .patch('/usuarios/me')
       .set('Authorization', `Bearer ${jwt}`)
-      .send({ avatarUrl: 'data:image/png;base64,' + 'A'.repeat(300_000) });
+      .send({
+        avatarUrl:
+          'data:image/png;base64,' +
+          Buffer.concat([
+            Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+            Buffer.alloc(400_000),
+          ]).toString('base64'),
+      });
     expect(res.status).toBe(200);
     await request(server)
       .patch('/usuarios/me')

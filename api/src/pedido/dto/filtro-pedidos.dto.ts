@@ -1,5 +1,8 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsOptional } from 'class-validator';
+import {
+  IsEnum,
+  ValidateIf,
+} from 'class-validator';
 import { StatusPedido } from '../enums/status-pedido.enum';
 
 /**
@@ -7,7 +10,7 @@ import { StatusPedido } from '../enums/status-pedido.enum';
  */
 export class FiltroPedidosDto {
   @ApiPropertyOptional({ enum: StatusPedido, description: 'Filtrar pedidos por status' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsEnum(StatusPedido, { message: 'Status de filtro inválido.' })
   status?: StatusPedido;
 }

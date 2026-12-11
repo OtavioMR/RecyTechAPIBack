@@ -1,23 +1,31 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import {
+  IsEmail,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
+import { IsAvatarDataUrl } from '../../common/validators/avatar-data-url.validator';
 
 /**
  * Campos opcionais permitidos para atualização do perfil do Morador logado.
  */
 export class UpdateUsuarioDto {
   @ApiPropertyOptional({ example: 'Maria Oliveira Silva' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @MaxLength(120)
   nomeCompleto?: string;
 
   @ApiPropertyOptional({ example: 'maria.nova@recytech.com' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsEmail({}, { message: 'Informe um e-mail válido.' })
   email?: string;
 
   @ApiPropertyOptional({ example: 'NovaSenha@123', description: 'Nova senha (mínimo 6 caracteres)' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @MinLength(6, { message: 'A senha deve ter pelo menos 6 caracteres.' })
   @MaxLength(100)
@@ -29,10 +37,12 @@ export class UpdateUsuarioDto {
   @MaxLength(72)
   senhaAtual?: string;
 
-  @ApiPropertyOptional({ description: 'Foto de perfil em Data URL (JPEG/PNG) ou null para remover', nullable: true })
-  @IsOptional()
-  @ValidateIf((_, v) => v !== null)
+  @ApiPropertyOptional({
+    description: 'Foto de perfil em Data URL (JPEG/PNG/WEBP, até ~700 KB) ou null para remover',
+    nullable: true,
+  })
+  @ValidateIf((_, v) => v !== undefined && v !== null)
   @IsString()
-  @MaxLength(500_000)
+  @IsAvatarDataUrl()
   avatarUrl?: string | null;
 }

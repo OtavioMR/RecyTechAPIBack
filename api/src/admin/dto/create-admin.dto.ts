@@ -5,9 +5,9 @@ import {
   IsEmail,
   IsEnum,
   IsIn,
-  IsOptional,
   IsString,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 import { AdminLevel, ASSIGNABLE_ADMIN_LEVELS } from '../enums/admin-level.enum';
 import { AdminPermission } from '../enums/admin-permission.enum';
@@ -42,13 +42,13 @@ export class CreateAdminDto {
     isArray: true,
     description: 'Permissões específicas. Se omitido, usa o preset padrão do nível.',
   })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsArray()
   @IsEnum(AdminPermission, { each: true })
   permissoes?: AdminPermission[];
 
   @ApiPropertyOptional({ default: true })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsBoolean()
   ativo?: boolean;
 }

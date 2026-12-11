@@ -33,9 +33,12 @@ describe('PedidoService', () => {
   const mockCatadorRepo = { findOne: jest.fn() };
 
   const mockLockQb = {
+    select: jest.fn().mockReturnThis(),
     setLock: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
     getOne: jest.fn(),
+    getCount: jest.fn().mockResolvedValue(0),
   };
   const mockUpdateQb = {
     update: jest.fn().mockReturnThis(),
@@ -113,7 +116,10 @@ describe('PedidoService', () => {
     mockDadosCatadorRepo.findOne.mockResolvedValue({ id: 1, telefone: '11999990000' });
     mockVeiculoRepo.count.mockResolvedValue(1);
     mockCatadorRepo.findOne.mockResolvedValue({ id: 5, latitude: -23.55, longitude: -46.63 });
-    mockLockQb.getOne.mockResolvedValue({ id: 10, status: StatusPedido.ACEITO });
+    // 1ª chamada: lock do catador; 2ª: lock do pedido (já aceito por outro).
+    mockLockQb.getOne
+      .mockResolvedValueOnce({ id: 5 })
+      .mockResolvedValueOnce({ id: 10, status: StatusPedido.ACEITO });
 
     await expect(service.aceitar(10, 5)).rejects.toThrow(ConflictException);
   });
@@ -135,7 +141,8 @@ describe('PedidoService', () => {
     mockDadosCatadorRepo.findOne.mockResolvedValue({ id: 1, telefone: '11999990000' });
     mockVeiculoRepo.count.mockResolvedValue(1);
     mockCatadorRepo.findOne.mockResolvedValue({ id: 5, latitude: -23.55, longitude: -46.63 });
-    mockManager.findOne.mockResolvedValue({ id: 99, status: StatusPedido.ACEITO });
+    mockLockQb.getOne.mockResolvedValueOnce({ id: 5 });
+    mockLockQb.getCount.mockResolvedValueOnce(1);
 
     await expect(service.aceitar(10, 5)).rejects.toThrow(ConflictException);
   });

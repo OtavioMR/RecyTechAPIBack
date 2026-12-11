@@ -25,6 +25,7 @@ import { StatusPedido } from '../pedido/enums/status-pedido.enum';
 import { CreateTipoLixoDto } from '../tipo-lixo/dto/create-tipo-lixo.dto';
 import { AdminService } from './admin.service';
 import { AdminUpdateCatadorDto } from './dto/admin-update-catador.dto';
+import { AdminListPedidosQueryDto } from './dto/admin-list-pedidos-query.dto';
 import { AdminUpdatePedidoStatusDto } from './dto/admin-update-pedido-status.dto';
 import { AdminUpdateTipoLixoDto } from './dto/admin-update-tipo-lixo.dto';
 import { AdminUpdateUsuarioDto } from './dto/admin-update-usuario.dto';
@@ -227,11 +228,8 @@ export class AdminController {
   @ApiQuery({ name: 'status', required: false, enum: StatusPedido })
   @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar todas as coletas / chamadas da plataforma' })
-  listPedidos(
-    @Query('status') status?: StatusPedido,
-    @Query('incluirRemovidos') incluirRemovidos?: string,
-  ) {
-    return this.adminService.listPedidos(status, incluirRemovidos === 'true');
+  listPedidos(@Query() query: AdminListPedidosQueryDto) {
+    return this.adminService.listPedidos(query.status, query.incluirRemovidos === 'true');
   }
 
   @RequirePermissions(AdminPermission.PEDIDOS_VER)

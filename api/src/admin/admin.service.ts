@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
@@ -12,6 +13,10 @@ import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interfa
 import { Role } from '../auth/enums/role.enum';
 import { assertSenhaAtual } from '../auth/senha-atual.util';
 import { ColetasGateway } from '../realtime/coletas.gateway';
+import { DespachoService } from '../realtime/despacho.service';
+import { getDispatchConfig } from '../realtime/geo.util';
+import { removerAvatarDoPedido } from '../pedido/pedido-privacy.util';
+import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { Catador } from '../catador/entity/catador.entity';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { DadosUsuario } from '../Dados-Usuario/entity/dados-usuario.entity';
@@ -68,6 +73,8 @@ export class AdminService {
     private readonly tipoLixoRepository: Repository<TipoLixo>,
     private readonly dataSource: DataSource,
     private readonly coletasGateway: ColetasGateway,
+    @Optional()
+    private readonly despachoService?: DespachoService,
   ) {}
 
   async findByEmailWithPassword(email: string): Promise<Administrador | null> {
@@ -702,10 +709,15 @@ export class AdminService {
       qb.andWhere('pedido.status = :status', { status });
     }
 
-    return qb.getMany();
+    const pedidos = await qb.getMany();
+    return pedidos.map((p) => removerAvatarDoPedido(p));
   }
 
   async getPedido(id: number, incluirRemovidos = false): Promise<Pedido> {
+    return removerAvatarDoPedido(await this.carregarPedido(id, incluirRemovidos));
+  }
+
+  private async carregarPedido(id: number, incluirRemovidos = false): Promise<Pedido> {
     const pedido = await this.pedidoRepository.findOne({
       where: incluirRemovidos ? { id } : { id, deletedAt: IsNull() },
       relations: [
@@ -754,6 +766,8 @@ export class AdminService {
       await manager.softDelete(RecusaPedido, { pedido: { id }, deletedAt: IsNull() });
       await manager.softDelete(Pedido, id);
     });
+
+    this.despachoService?.limparEstadoPedido(id);
   }
 
   async restaurarPedido(id: number): Promise<Pedido> {
@@ -778,27 +792,100 @@ export class AdminService {
   }
 
   async updatePedidoStatus(id: number, dto: AdminUpdatePedidoStatusDto): Promise<Pedido> {
-    const pedido = await this.getPedido(id);
-    const agora = new Date();
+    const pedido = await this.carregarPedido(id);
+    const statusAtual = pedido.status;
+    const novoStatus = dto.status;
+    const catadorAnteriorId = pedido.catador?.id ?? null;
 
-    pedido.status = dto.status;
+    // REC-11: transições válidas para a administração. Estados terminais não reabrem e
+    // estados que dependem de catador (aceito/a_caminho/em_coleta/concluido) exigem um vinculado.
+    const ATIVOS = [StatusPedido.ACEITO, StatusPedido.A_CAMINHO, StatusPedido.EM_COLETA];
+    const permitidas: Record<StatusPedido, StatusPedido[]> = {
+      [StatusPedido.PENDENTE]: [StatusPedido.CANCELADO],
+      [StatusPedido.ACEITO]: [
+        StatusPedido.A_CAMINHO,
+        StatusPedido.EM_COLETA,
+        StatusPedido.CONCLUIDO,
+        StatusPedido.PENDENTE,
+        StatusPedido.CANCELADO,
+      ],
+      [StatusPedido.A_CAMINHO]: [
+        StatusPedido.ACEITO,
+        StatusPedido.EM_COLETA,
+        StatusPedido.CONCLUIDO,
+        StatusPedido.PENDENTE,
+        StatusPedido.CANCELADO,
+      ],
+      [StatusPedido.EM_COLETA]: [
+        StatusPedido.ACEITO,
+        StatusPedido.A_CAMINHO,
+        StatusPedido.CONCLUIDO,
+        StatusPedido.PENDENTE,
+        StatusPedido.CANCELADO,
+      ],
+      [StatusPedido.CONCLUIDO]: [],
+      [StatusPedido.CANCELADO]: [],
+    };
 
-    if (dto.status === StatusPedido.PENDENTE) {
-      pedido.catador = null;
-      pedido.aceitoEm = null;
-      pedido.concluidoEm = null;
-      pedido.canceladoEm = null;
-      pedido.motivoCancelamento = null;
-    } else if (dto.status === StatusPedido.ACEITO && !pedido.aceitoEm) {
-      pedido.aceitoEm = agora;
-    } else if (dto.status === StatusPedido.CONCLUIDO) {
-      pedido.concluidoEm = agora;
-    } else if (dto.status === StatusPedido.CANCELADO) {
-      pedido.canceladoEm = agora;
-      pedido.motivoCancelamento = dto.motivoCancelamento?.trim() || 'Cancelado pela administração';
+    if (!permitidas[statusAtual].includes(novoStatus)) {
+      throw new BadRequestException(
+        `Transição de status inválida: "${statusAtual}" -> "${novoStatus}".`,
+      );
+    }
+    if (
+      (ATIVOS.includes(novoStatus) || novoStatus === StatusPedido.CONCLUIDO) &&
+      !pedido.catador
+    ) {
+      throw new BadRequestException(
+        `Não é possível definir o status "${novoStatus}" em um pedido sem catador vinculado.`,
+      );
     }
 
-    await this.pedidoRepository.save(pedido);
+    const agora = new Date();
+    const campos: QueryDeepPartialEntity<Pedido> = { status: novoStatus };
+    if (novoStatus === StatusPedido.PENDENTE) {
+      campos.catador = null;
+      campos.aceitoEm = null;
+      campos.concluidoEm = null;
+      campos.canceladoEm = null;
+      campos.motivoCancelamento = null;
+      campos.raioAtualKm = getDispatchConfig().wave1Km;
+      campos.ultimaExpansaoEm = null;
+    } else if (novoStatus === StatusPedido.ACEITO && !pedido.aceitoEm) {
+      campos.aceitoEm = agora;
+    } else if (novoStatus === StatusPedido.CONCLUIDO) {
+      campos.concluidoEm = agora;
+    } else if (novoStatus === StatusPedido.CANCELADO) {
+      campos.canceladoEm = agora;
+      campos.motivoCancelamento = dto.motivoCancelamento?.trim() || 'Cancelado pela administração';
+    }
+
+    // UPDATE condicional: evita sobrescrever uma transição concorrente (catador/morador).
+    const resultado = await this.pedidoRepository
+      .createQueryBuilder()
+      .update(Pedido)
+      .set(campos)
+      .where('id = :id', { id })
+      .andWhere('status = :statusAtual', { statusAtual })
+      .andWhere('deleted_at IS NULL')
+      .execute();
+
+    if (resultado.affected !== 1) {
+      throw new ConflictException(
+        'O estado desta coleta mudou durante a operação. Atualize e tente novamente.',
+      );
+    }
+
+    // Payload de eventos: pedido enxuto (sem dadosUsuario/dadosCatador), como nos fluxos normais.
+    const paraEventos = await this.pedidoRepository.findOne({
+      where: { id },
+      relations: ['itens', 'itens.tipoLixo'],
+    });
+    if (paraEventos) {
+      void this.despachoService
+        ?.notificarAlteracaoAdministrativa(paraEventos, catadorAnteriorId)
+        .catch(() => undefined);
+    }
     return this.getPedido(id);
   }
 

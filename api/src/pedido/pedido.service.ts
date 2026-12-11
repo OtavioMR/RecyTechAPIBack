@@ -7,7 +7,8 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, IsNull, Repository } from 'typeorm';
+import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
+import { DataSource, In, IsNull, QueryFailedError, Repository } from 'typeorm';
 import { Role } from '../auth/enums/role.enum';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { Catador } from '../catador/entity/catador.entity';
@@ -25,7 +26,17 @@ import { UpdateStatusPedidoDto } from './dto/update-status-pedido.dto';
 import { Pedido } from './entity/pedido.entity';
 import { RecusaPedido } from './entity/recusa-pedido.entity';
 import { StatusPedido } from './enums/status-pedido.enum';
-import { mascararPedidoParaCatador } from './pedido-privacy.util';
+import { mascararPedidoParaCatador, removerAvatarDoPedido } from './pedido-privacy.util';
+
+/** SQLSTATE do PostgreSQL para violação de unicidade. */
+const PG_UNIQUE_VIOLATION = '23505';
+
+function violouUnicidade(err: unknown): boolean {
+  return (
+    err instanceof QueryFailedError &&
+    (err.driverError as { code?: string } | undefined)?.code === PG_UNIQUE_VIOLATION
+  );
+}
 
 /** Pedido pendente visto por um catador que ainda não o aceitou (payload reduzido). */
 export type PedidoDisponivel = ReturnType<typeof mascararPedidoParaCatador> & {
@@ -123,7 +134,7 @@ export class PedidoService {
 
     const pedido = await this.findByIdInternal(pedidoId);
     void this.despachoService?.despacharNovoPedido(pedido).catch(() => undefined);
-    return pedido;
+    return removerAvatarDoPedido(pedido);
   }
 
   /**
@@ -150,7 +161,8 @@ export class PedidoService {
       qb.andWhere('pedido.status = :status', { status });
     }
 
-    return qb.orderBy('pedido.criadoEm', 'DESC').getMany();
+    const pedidos = await qb.orderBy('pedido.criadoEm', 'DESC').getMany();
+    return pedidos.map((p) => removerAvatarDoPedido(p));
   }
 
   /**
@@ -226,12 +238,12 @@ export class PedidoService {
       if (pedido.usuario.id !== user.id) {
         throw new ForbiddenException('Você não tem permissão para visualizar este pedido.');
       }
-      return pedido;
+      return removerAvatarDoPedido(pedido);
     }
 
     // Catador: dono (após o aceite) vê tudo; demais só enxergam pendentes dentro do seu escopo.
     if (pedido.status !== StatusPedido.PENDENTE && pedido.catador?.id === user.id) {
-      return pedido;
+      return removerAvatarDoPedido(pedido);
     }
 
     const naoEncontrado = new NotFoundException('Pedido de coleta não encontrado.');
@@ -292,15 +304,27 @@ export class PedidoService {
     }
 
     await this.dataSource.transaction(async (manager) => {
-      const coletaAtiva = await manager.findOne(Pedido, {
-        where: {
-          catador: { id: catadorId },
-          status: In([StatusPedido.ACEITO, StatusPedido.A_CAMINHO, StatusPedido.EM_COLETA]),
-          deletedAt: IsNull(),
-        },
-      });
+      // REC-11: serializa aceites do MESMO catador (o FOR UPDATE só do pedido não impede
+      // dois aceites simultâneos em pedidos diferentes). Sem joins: exigência do PostgreSQL.
+      const catadorTravado = await manager
+        .createQueryBuilder(Catador, 'catador')
+        .select('catador.id')
+        .setLock('pessimistic_write')
+        .where('catador.id = :catadorId', { catadorId })
+        .getOne();
+      if (!catadorTravado) {
+        throw new NotFoundException('Catador não encontrado.');
+      }
 
-      if (coletaAtiva) {
+      const coletasAtivas = await manager
+        .createQueryBuilder(Pedido, 'p')
+        .where('p.id_catador = :catadorId', { catadorId })
+        .andWhere('p.status IN (:...ativos)', {
+          ativos: [StatusPedido.ACEITO, StatusPedido.A_CAMINHO, StatusPedido.EM_COLETA],
+        })
+        .getCount();
+
+      if (coletasAtivas > 0) {
         throw new ConflictException(
           'Você já possui uma coleta em andamento. Conclua ou finalize a atual antes de aceitar outra.',
         );
@@ -337,7 +361,7 @@ export class PedidoService {
         throw new ForbiddenException('Esta coleta está fora do seu raio de atendimento.');
       }
 
-      await manager
+      const resultado = await manager
         .createQueryBuilder()
         .update(Pedido)
         .set({
@@ -346,12 +370,20 @@ export class PedidoService {
           aceitoEm: new Date(),
         })
         .where('id = :id', { id })
+        .andWhere('status = :pendente', { pendente: StatusPedido.PENDENTE })
+        .andWhere('deleted_at IS NULL')
         .execute();
+
+      if (resultado.affected !== 1) {
+        throw new ConflictException(
+          'Esta coleta já foi aceita por outro catador ou não está mais disponível.',
+        );
+      }
     });
 
     const pedidoAtualizado = await this.findByIdInternal(id);
     this.despachoService?.notificarPedidoAceito(pedidoAtualizado, catadorId);
-    return pedidoAtualizado;
+    return removerAvatarDoPedido(pedidoAtualizado);
   }
 
   /**
@@ -376,7 +408,14 @@ export class PedidoService {
         pedido: { id } as Pedido,
         catador: { id: catadorId } as Catador,
       });
-      await this.recusaRepository.save(recusa);
+      try {
+        await this.recusaRepository.save(recusa);
+      } catch (err) {
+        // Cliques simultâneos: a recusa já existe (índice único) -> operação idempotente.
+        if (!violouUnicidade(err)) {
+          throw err;
+        }
+      }
     }
 
     return {
@@ -422,7 +461,7 @@ export class PedidoService {
       const { wave1Km } = getDispatchConfig();
       // Desistência: libera a vaga para outros catadores e registra recusa para este catador
       await this.dataSource.transaction(async (manager) => {
-        await manager
+        const resultado = await manager
           .createQueryBuilder()
           .update(Pedido)
           .set({
@@ -433,7 +472,14 @@ export class PedidoService {
             ultimaExpansaoEm: null,
           })
           .where('id = :id', { id })
+          .andWhere('id_catador = :catadorId', { catadorId })
+          .andWhere('status = :statusAtual', { statusAtual })
+          .andWhere('deleted_at IS NULL')
           .execute();
+
+        if (resultado.affected !== 1) {
+          throw this.conflitoDeEstado();
+        }
 
         const jaRecusado = await manager.findOne(RecusaPedido, {
           where: { pedido: { id }, catador: { id: catadorId } },
@@ -449,18 +495,32 @@ export class PedidoService {
 
       const pedidoDevolvido = await this.findByIdInternal(id);
       void this.despachoService?.notificarDesistenciaCatador(pedidoDevolvido).catch(() => undefined);
-      return pedidoDevolvido;
+      return removerAvatarDoPedido(pedidoDevolvido);
     }
 
-    pedido.status = novoStatus;
+    // REC-11: UPDATE condicional (sem read-modify-save); `save()` poderia regravar `id_catador` obsoleto.
+    const campos: QueryDeepPartialEntity<Pedido> = { status: novoStatus };
     if (novoStatus === StatusPedido.CONCLUIDO) {
-      pedido.concluidoEm = new Date();
+      campos.concluidoEm = new Date();
     } else if (novoStatus === StatusPedido.CANCELADO) {
-      pedido.canceladoEm = new Date();
-      pedido.motivoCancelamento = dto.motivoCancelamento ?? null;
+      campos.canceladoEm = new Date();
+      campos.motivoCancelamento = dto.motivoCancelamento ?? null;
     }
 
-    await this.pedidoRepository.save(pedido);
+    const resultado = await this.pedidoRepository
+      .createQueryBuilder()
+      .update(Pedido)
+      .set(campos)
+      .where('id = :id', { id })
+      .andWhere('id_catador = :catadorId', { catadorId })
+      .andWhere('status = :statusAtual', { statusAtual })
+      .andWhere('deleted_at IS NULL')
+      .execute();
+
+    if (resultado.affected !== 1) {
+      throw this.conflitoDeEstado();
+    }
+
     const pedidoAtualizado = await this.findByIdInternal(id);
 
     const eventoMap: Partial<
@@ -476,7 +536,7 @@ export class PedidoService {
       this.despachoService?.notificarStatusAtualizado(pedidoAtualizado, evento);
     }
 
-    return pedidoAtualizado;
+    return removerAvatarDoPedido(pedidoAtualizado);
   }
 
   /**
@@ -493,25 +553,56 @@ export class PedidoService {
       throw new ForbiddenException('Você só pode cancelar seus próprios pedidos.');
     }
 
-    if (
-      pedido.status !== StatusPedido.PENDENTE &&
-      pedido.status !== StatusPedido.ACEITO
-    ) {
-      throw new ConflictException(
-        'Não é possível cancelar um pedido que já está a caminho, em coleta ou finalizado.',
-      );
-    }
+    // REC-11: trava a linha, captura o catador vigente (para notificá-lo) e cancela com UPDATE condicional.
+    const catadorAnteriorId = await this.dataSource.transaction(async (manager) => {
+      const linhas: Array<{ status: StatusPedido; id_catador: number | null }> =
+        await manager.query(
+          'SELECT "status", "id_catador" FROM "pedidos" WHERE "id" = $1 AND "deleted_at" IS NULL FOR UPDATE',
+          [id],
+        );
+      const atual = linhas[0];
 
-    const catadorAnteriorId = pedido.catador?.id ?? null;
+      if (
+        !atual ||
+        (atual.status !== StatusPedido.PENDENTE && atual.status !== StatusPedido.ACEITO)
+      ) {
+        throw new ConflictException(
+          'Não é possível cancelar um pedido que já está a caminho, em coleta ou finalizado.',
+        );
+      }
 
-    pedido.status = StatusPedido.CANCELADO;
-    pedido.canceladoEm = new Date();
-    pedido.motivoCancelamento = dto.motivoCancelamento ?? null;
+      const resultado = await manager
+        .createQueryBuilder()
+        .update(Pedido)
+        .set({
+          status: StatusPedido.CANCELADO,
+          canceladoEm: new Date(),
+          motivoCancelamento: dto.motivoCancelamento ?? null,
+        })
+        .where('id = :id', { id })
+        .andWhere('id_usuario = :usuarioId', { usuarioId })
+        .andWhere('status IN (:...permitidos)', {
+          permitidos: [StatusPedido.PENDENTE, StatusPedido.ACEITO],
+        })
+        .andWhere('deleted_at IS NULL')
+        .execute();
 
-    await this.pedidoRepository.save(pedido);
+      if (resultado.affected !== 1) {
+        throw this.conflitoDeEstado();
+      }
+
+      return atual.id_catador;
+    });
+
     const pedidoAtualizado = await this.findByIdInternal(id);
     this.despachoService?.notificarCancelamentoMorador(pedidoAtualizado, catadorAnteriorId);
-    return pedidoAtualizado;
+    return removerAvatarDoPedido(pedidoAtualizado);
+  }
+
+  private conflitoDeEstado(): ConflictException {
+    return new ConflictException(
+      'O estado desta coleta mudou durante a operação. Atualize e tente novamente.',
+    );
   }
 
   /**

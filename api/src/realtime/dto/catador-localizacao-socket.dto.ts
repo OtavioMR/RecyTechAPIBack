@@ -1,4 +1,10 @@
-import { IsIn, IsNumber, IsOptional, Max, Min } from 'class-validator';
+import {
+  IsIn,
+  IsNumber,
+  Max,
+  Min,
+  ValidateIf,
+} from 'class-validator';
 
 /**
  * Payload do evento Socket.IO `catador:localizacao` (validado manualmente no gateway).
@@ -14,7 +20,7 @@ export class CatadorLocalizacaoSocketDto {
   @Max(180)
   longitude: number;
 
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsIn(['gps', 'ip'])
   fonte?: 'gps' | 'ip';
 }

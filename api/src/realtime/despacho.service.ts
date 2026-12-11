@@ -201,6 +201,57 @@ export class DespachoService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Descarta o estado em memória de despacho de um pedido (aceito, cancelado, removido...). */
+  limparEstadoPedido(pedidoId: number): void {
+    this.notifiedCatadoresByPedido.delete(pedidoId);
+  }
+
+  /**
+   * REC-11: emite os mesmos eventos dos fluxos normais quando a administração altera o status
+   * de um pedido, e limpa o estado em memória do despacho. `catadorAnteriorId` é o catador
+   * vinculado ANTES da alteração (pode ter sido desvinculado ao devolver o pedido ao radar).
+   */
+  async notificarAlteracaoAdministrativa(
+    pedido: Pedido,
+    catadorAnteriorId: number | null,
+  ): Promise<void> {
+    switch (pedido.status) {
+      case StatusPedido.PENDENTE:
+        if (catadorAnteriorId) {
+          this.gateway.emitToCatador(catadorAnteriorId, 'pedido:cancelado', {
+            pedido: removerLocalizacaoDoCatador(pedido),
+            motivo: 'Coleta devolvida ao radar pela administração',
+          });
+        }
+        await this.notificarDesistenciaCatador(pedido);
+        return;
+      case StatusPedido.ACEITO:
+        if (pedido.catador) {
+          this.notificarPedidoAceito(pedido, pedido.catador.id);
+        }
+        return;
+      case StatusPedido.A_CAMINHO:
+        this.limparEstadoPedido(pedido.id);
+        this.notificarStatusAtualizado(pedido, 'a_caminho');
+        return;
+      case StatusPedido.EM_COLETA:
+        this.limparEstadoPedido(pedido.id);
+        this.notificarStatusAtualizado(pedido, 'em_coleta');
+        return;
+      case StatusPedido.CONCLUIDO:
+        this.limparEstadoPedido(pedido.id);
+        this.notificarStatusAtualizado(pedido, 'concluido');
+        return;
+      case StatusPedido.CANCELADO:
+        this.notificarCancelamentoMorador(pedido, catadorAnteriorId);
+        this.gateway.emitToUsuario(pedido.usuario.id, 'pedido:atualizado', {
+          pedido: removerLocalizacaoDoCatador(pedido),
+          evento: 'cancelado_admin',
+        });
+        return;
+    }
+  }
+
   private emitirPedidoParaElegiveis(
     pedido: Pedido,
     destinatarios: OnlineCatadorPresence[],

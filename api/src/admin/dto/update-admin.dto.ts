@@ -5,27 +5,27 @@ import {
   IsEmail,
   IsEnum,
   IsIn,
-  IsOptional,
   IsString,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 import { AdminLevel, ASSIGNABLE_ADMIN_LEVELS } from '../enums/admin-level.enum';
 import { AdminPermission } from '../enums/admin-permission.enum';
 
 export class UpdateAdminDto {
   @ApiPropertyOptional({ example: 'Ana Paula Silva' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @MinLength(3)
   nomeCompleto?: string;
 
   @ApiPropertyOptional({ example: 'ana.admin@recytech.com' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsEmail()
   email?: string;
 
   @ApiPropertyOptional({ minLength: 6 })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @MinLength(6)
   senha?: string;
@@ -34,20 +34,20 @@ export class UpdateAdminDto {
     enum: ASSIGNABLE_ADMIN_LEVELS,
     description: 'Novo nível hierárquico subordinado.',
   })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsIn(ASSIGNABLE_ADMIN_LEVELS, {
     message: 'Nível inválido. Apenas admin, operador ou visualizador podem ser atribuídos.',
   })
   nivel?: AdminLevel;
 
   @ApiPropertyOptional({ enum: AdminPermission, isArray: true })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsArray()
   @IsEnum(AdminPermission, { each: true })
   permissoes?: AdminPermission[];
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsBoolean()
   ativo?: boolean;
 }

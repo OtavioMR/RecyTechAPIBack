@@ -3,6 +3,7 @@ import {
   CreateDateColumn,
   DeleteDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   OneToMany,
@@ -19,6 +20,11 @@ import { RecusaPedido } from './recusa-pedido.entity';
  * Pedido de coleta de recicláveis criado por um Morador e atendido por um Catador.
  */
 @Entity('pedidos')
+// REC-11: no máximo 1 coleta ativa por catador (garantia final no banco, além do lock no `aceitar`).
+@Index('UQ_pedidos_catador_coleta_ativa', ['catador'], {
+  unique: true,
+  where: `"id_catador" IS NOT NULL AND "deleted_at" IS NULL AND "status" IN ('aceito', 'a_caminho', 'em_coleta')`,
+})
 export class Pedido {
   @PrimaryGeneratedColumn()
   id: number;

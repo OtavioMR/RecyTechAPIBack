@@ -1,5 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsNumber, IsOptional, Max, Min } from 'class-validator';
+import {
+  IsIn,
+  IsNumber,
+  Max,
+  Min,
+  ValidateIf,
+} from 'class-validator';
 
 /**
  * DTO para atualização da localização geográfica atual do Catador (GPS ou fallback por IP).
@@ -18,7 +24,7 @@ export class UpdateLocalizacaoCatadorDto {
   longitude: number;
 
   @ApiPropertyOptional({ enum: ['gps', 'ip'], default: 'gps' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsIn(['gps', 'ip'])
   fonte?: 'gps' | 'ip';
 }

@@ -181,7 +181,7 @@ describe('Segurança P0 — REC-01, REC-03, REC-04 e REC-05 (E2E)', () => {
         expect(p.endereco.cidade).toBe('Campinas');
         expect(p.endereco.latitude).toBe(-22.9);
         expect(p.endereco.longitude).toBe(-47.06);
-        expect(p.usuario).toEqual({ id: expect.any(Number), nomeCompleto: 'Ana', avatarUrl: null });
+        expect(p.usuario).toEqual({ id: expect.any(Number), nomeCompleto: 'Ana' });
         const json = JSON.stringify(p);
         for (const proibido of ['Rua Secreta', '777', '13010', 'Apto 31', 'interfone', 'Souza', '-22.9012', '-47.0612']) {
           expect(json).not.toContain(proibido);

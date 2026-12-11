@@ -41,7 +41,6 @@ export function mascararPedidoParaCatador(pedido: Pedido) {
       ? {
           id: pedido.usuario.id,
           nomeCompleto: primeiroNome(pedido.usuario.nomeCompleto),
-          avatarUrl: null,
         }
       : null,
     catador: null,
@@ -74,16 +73,56 @@ export function mascararPedidoParaCatador(pedido: Pedido) {
  * ao morador dono do pedido ou ao próprio catador.
  */
 export function removerLocalizacaoDoCatador<T extends Pedido>(pedido: T): T {
-  if (!pedido.catador) {
-    return pedido;
+  const base = removerAvatarDoPedido(pedido);
+  if (!base.catador) {
+    return base;
   }
   const {
     latitude: _latitude,
     longitude: _longitude,
     localizacaoFonte: _fonte,
     localizacaoAtualizadaEm: _atualizadaEm,
+    tokenVersion: _tokenVersion,
     ...catadorSeguro
-  } = pedido.catador;
-  void [_latitude, _longitude, _fonte, _atualizadaEm];
-  return { ...pedido, catador: catadorSeguro as Pedido['catador'] };
+  } = base.catador;
+  void [_latitude, _longitude, _fonte, _atualizadaEm, _tokenVersion];
+  // Payload de WS/HTTP: nunca inclui o `tokenVersion` (sessão) de morador ou catador.
+  const { tokenVersion: _tvUsuario, ...usuarioSeguro } = base.usuario ?? ({} as Pedido['usuario']);
+  void _tvUsuario;
+  return {
+    ...base,
+    ...(base.usuario ? { usuario: usuarioSeguro as Pedido['usuario'] } : {}),
+    catador: catadorSeguro as Pedido['catador'],
+  };
+}
+
+/**
+ * Clona preservando o protótipo (para que `@Exclude()` do class-transformer continue valendo
+ * na serialização HTTP) e sem a propriedade `avatarUrl`.
+ */
+function omitirAvatar<T extends object | null | undefined>(conta: T): T {
+  if (!conta || typeof conta !== 'object' || !('avatarUrl' in conta)) {
+    return conta;
+  }
+  const clone = Object.assign(Object.create(Object.getPrototypeOf(conta)) as object, conta);
+  delete (clone as { avatarUrl?: unknown }).avatarUrl;
+  return clone as T;
+}
+
+/**
+ * REC-12: o avatar (Data URL de até ~700 KB) nunca viaja em payloads de pedido (HTTP ou WS);
+ * ele só é entregue nas respostas da própria conta (`/me`, login).
+ */
+export function removerAvatarDoPedido<T extends Pedido>(pedido: T): T {
+  const clone = Object.assign(Object.create(Object.getPrototypeOf(pedido)) as object, pedido) as T;
+  clone.usuario = omitirAvatar(pedido.usuario);
+  clone.catador = omitirAvatar(pedido.catador);
+  if (pedido.recusas) {
+    clone.recusas = pedido.recusas.map((r) => {
+      const recusa = Object.assign(Object.create(Object.getPrototypeOf(r)) as object, r) as typeof r;
+      recusa.catador = omitirAvatar(r.catador);
+      return recusa;
+    });
+  }
+  return clone;
 }
