@@ -123,7 +123,9 @@ export class AuthController {
     try {
       setSessionCookies(res, scope, settings, await this.authService.refresh(refreshToken, scope));
     } catch (err) {
-      clearSessionCookies(res, scope, settings);
+      // Só uma recusa explícita (401) encerra a sessão no navegador. Falha transitória (banco fora do
+      // ar, 5xx) mantém os cookies: a transação foi revertida e o refresh token continua válido.
+      if (err instanceof UnauthorizedException) clearSessionCookies(res, scope, settings);
       throw err;
     }
   }
@@ -133,7 +135,7 @@ export class AuthController {
    */
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @SkipThrottle()
+  @Throttle(REFRESH_THROTTLE)
   @ApiBearerAuth('access-token')
   @ApiOperation({
     summary: 'Logout (revoga a sessão atual)',

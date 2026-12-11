@@ -33,6 +33,7 @@ export type ResultadoRotacao =
 export class SessaoService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SessaoService.name);
   private limpezaTimer?: NodeJS.Timeout;
+  private readonly ouvintesRevogacao: Array<(sessaoId: string, motivo: string) => void> = [];
 
   constructor(
     @InjectRepository(SessaoAuth) private readonly sessaoRepo: Repository<SessaoAuth>,
@@ -47,6 +48,25 @@ export class SessaoService implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy(): void {
     if (this.limpezaTimer) clearInterval(this.limpezaTimer);
+  }
+
+  /**
+   * Registra um ouvinte chamado sempre que UMA sessão é revogada no servidor (logout, reuso de
+   * refresh token, conta alterada, expiração). Usado pelo gateway para derrubar os WebSockets da
+   * sessão na hora, em vez de esperar o próximo vencimento do access token.
+   */
+  onSessaoRevogada(ouvinte: (sessaoId: string, motivo: string) => void): void {
+    this.ouvintesRevogacao.push(ouvinte);
+  }
+
+  private notificarRevogacao(sessaoId: string, motivo: string): void {
+    for (const ouvinte of this.ouvintesRevogacao) {
+      try {
+        ouvinte(sessaoId, motivo);
+      } catch (err) {
+        this.logger.warn(`Falha ao notificar revogação: ${(err as Error).message}`);
+      }
+    }
   }
 
   private novoTokenOpaco(): string {
@@ -101,7 +121,7 @@ export class SessaoService implements OnModuleInit, OnModuleDestroy {
       const agora = Date.now();
       if (sessao.expiraEm.getTime() <= agora || sessao.ultimoUsoEm.getTime() + SESSION_IDLE_MS <= agora) {
         await em.update(SessaoAuth, { id: sessao.id }, { revogadoEm: new Date(), motivoRevogacao: 'expirada' });
-        return { erro: true as const };
+        return { erro: true as const, revogada: sessao.id, motivo: 'expirada' };
       }
 
       if (token.usadoEm) {
@@ -109,7 +129,7 @@ export class SessaoService implements OnModuleInit, OnModuleDestroy {
           return { tipo: 'concorrente' as const, sessao };
         }
         await em.update(SessaoAuth, { id: sessao.id }, { revogadoEm: new Date(), motivoRevogacao: 'reuso_refresh' });
-        return { erro: true as const, reuso: sessao.id };
+        return { erro: true as const, reuso: sessao.id, revogada: sessao.id, motivo: 'reuso_refresh' };
       }
 
       const novo = this.novoTokenOpaco();
@@ -121,6 +141,10 @@ export class SessaoService implements OnModuleInit, OnModuleDestroy {
     });
 
     if ('erro' in resultado) {
+      // A transação já confirmou a revogação: derruba os sockets da sessão (fora da transação).
+      if ('revogada' in resultado && resultado.revogada && resultado.motivo) {
+        this.notificarRevogacao(resultado.revogada, resultado.motivo);
+      }
       if ('reuso' in resultado) {
         this.logger.warn(`Reuso de refresh token detectado: sessão ${resultado.reuso} revogada.`);
       }
@@ -156,6 +180,7 @@ export class SessaoService implements OnModuleInit, OnModuleDestroy {
 
   async revogar(sessaoId: string, motivo: string): Promise<void> {
     await this.sessaoRepo.update({ id: sessaoId, revogadoEm: IsNull() }, { revogadoEm: new Date(), motivoRevogacao: motivo });
+    this.notificarRevogacao(sessaoId, motivo);
   }
 
   async revogarTodas(papel: PapelSessao, contaId: number, motivo: string): Promise<void> {

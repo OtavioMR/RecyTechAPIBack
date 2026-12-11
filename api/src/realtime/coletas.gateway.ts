@@ -65,7 +65,10 @@ export class ColetasGateway implements OnGatewayInit, OnGatewayConnection, OnGat
     private readonly usuarioRepository: Repository<Usuario>,
     private readonly sessaoService: SessaoService,
     private readonly configService: ConfigService,
-  ) {}
+  ) {
+    // Qualquer revogação de sessão no servidor derruba na hora os sockets dela.
+    this.sessaoService.onSessaoRevogada((sid) => this.disconnectSession(sid));
+  }
 
   /**
    * Middleware do namespace: recusa ANTES do CONNECT handshakes autenticados por cookie vindos de
