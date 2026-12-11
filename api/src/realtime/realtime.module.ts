@@ -7,6 +7,7 @@ import { Catador } from '../catador/entity/catador.entity';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { Pedido } from '../pedido/entity/pedido.entity';
 import { RecusaPedido } from '../pedido/entity/recusa-pedido.entity';
+import { Usuario } from '../Usuario/entity/usuario.entity';
 import { VeiculoCatador } from '../veiculo-catador/entity/veiculo.entity';
 import { ColetasGateway } from './coletas.gateway';
 import { DespachoService } from './despacho.service';
@@ -23,7 +24,7 @@ import { DespachoService } from './despacho.service';
         verifyOptions: { algorithms: [JWT_ALGORITHM], issuer: JWT_ISSUER },
       }),
     }),
-    TypeOrmModule.forFeature([Pedido, RecusaPedido, Catador, DadosCatador, VeiculoCatador]),
+    TypeOrmModule.forFeature([Pedido, RecusaPedido, Catador, DadosCatador, VeiculoCatador, Usuario]),
   ],
   providers: [ColetasGateway, DespachoService],
   exports: [ColetasGateway, DespachoService],

@@ -11,6 +11,7 @@ import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { DadosUsuario } from '../Dados-Usuario/entity/dados-usuario.entity';
 import { EnderecoUsuario } from '../endereco-usuario/entity/endereco-usuario.entity';
 import { Pedido } from '../pedido/entity/pedido.entity';
+import { ColetasGateway } from '../realtime/coletas.gateway';
 import { TipoLixo } from '../tipo-lixo/entity/tipoLixo.entity';
 import { Usuario } from '../Usuario/entity/usuario.entity';
 import { VeiculoCatador } from '../veiculo-catador/entity/veiculo.entity';
@@ -53,6 +54,7 @@ describe('AdminService & PermissionsGuard', () => {
     count: jest.fn().mockResolvedValue(0),
     update: jest.fn().mockResolvedValue({}),
     softDelete: jest.fn().mockResolvedValue({}),
+    increment: jest.fn().mockResolvedValue({}),
     restore: jest.fn().mockResolvedValue({}),
     findOne: jest.fn(),
     createQueryBuilder: jest.fn(() => ({
@@ -103,6 +105,7 @@ describe('AdminService & PermissionsGuard', () => {
         { provide: getRepositoryToken(Pedido), useValue: emptyRepo() },
         { provide: getRepositoryToken(TipoLixo), useValue: mockTipoLixoRepo },
         { provide: DataSource, useValue: mockDataSource },
+        { provide: ColetasGateway, useValue: { disconnectUser: jest.fn() } },
       ],
     }).compile();
 

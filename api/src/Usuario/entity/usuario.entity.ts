@@ -23,6 +23,11 @@ export class Usuario {
   @Column({ select: false })
   senha: string;
 
+  /** Versão da sessão: incrementada em logout/troca de senha ou e-mail/desativação (REC-08). */
+  @Exclude()
+  @Column({ name: 'token_version', type: 'int', default: 0 })
+  tokenVersion: number;
+
   @OneToOne(() => DadosUsuario, (dadosUsuario) => dadosUsuario.usuario)
   dadosUsuario: DadosUsuario;
 

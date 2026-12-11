@@ -10,6 +10,8 @@ import * as bcrypt from 'bcrypt';
 import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { Role } from '../auth/enums/role.enum';
+import { assertSenhaAtual } from '../auth/senha-atual.util';
+import { ColetasGateway } from '../realtime/coletas.gateway';
 import { Catador } from '../catador/entity/catador.entity';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { DadosUsuario } from '../Dados-Usuario/entity/dados-usuario.entity';
@@ -65,6 +67,7 @@ export class AdminService {
     @InjectRepository(TipoLixo)
     private readonly tipoLixoRepository: Repository<TipoLixo>,
     private readonly dataSource: DataSource,
+    private readonly coletasGateway: ColetasGateway,
   ) {}
 
   async findByEmailWithPassword(email: string): Promise<Administrador | null> {
@@ -78,6 +81,13 @@ export class AdminService {
 
   async findByIdOrNull(id: number): Promise<Administrador | null> {
     return this.adminRepository.findOne({ where: { id } });
+  }
+
+  /**
+   * Invalida todos os tokens emitidos para o administrador (logout) — REC-08.
+   */
+  async bumpTokenVersion(id: number): Promise<void> {
+    await this.adminRepository.increment({ id }, 'tokenVersion', 1);
   }
 
   async getMe(id: number): Promise<Administrador> {
@@ -94,7 +104,15 @@ export class AdminService {
       admin.nomeCompleto = dto.nomeCompleto.trim();
     }
     if (dto.senha) {
+      // REC-09: trocar a senha exige a senha atual do titular.
+      const { senha: senhaHash } = await this.adminRepository
+        .createQueryBuilder('admin')
+        .addSelect('admin.senha')
+        .where('admin.id = :id', { id })
+        .getOneOrFail();
+      await assertSenhaAtual(senhaHash, dto.senhaAtual);
       admin.senha = await bcrypt.hash(dto.senha, SALT_ROUNDS);
+      admin.tokenVersion = (admin.tokenVersion ?? 0) + 1;
     }
     return this.adminRepository.save(admin);
   }
@@ -264,6 +282,7 @@ export class AdminService {
       usuario.nomeCompleto = dto.nomeCompleto.trim();
     }
 
+    let emailAlterado = false;
     await this.dataSource.transaction(async (manager) => {
       await manager.save(Usuario, usuario);
 
@@ -277,6 +296,8 @@ export class AdminService {
             throw new ConflictException('E-mail já está em uso por outro morador.');
           }
           usuario.dadosUsuario.emailUsuario = emailNorm;
+          emailAlterado = true;
+          await manager.increment(Usuario, { id }, 'tokenVersion', 1);
         }
         if (dto.telefone !== undefined) {
           usuario.dadosUsuario.telefone = dto.telefone;
@@ -284,6 +305,10 @@ export class AdminService {
         await manager.save(DadosUsuario, usuario.dadosUsuario);
       }
     });
+
+    if (emailAlterado) {
+      this.coletasGateway.disconnectUser(Role.USUARIO, id);
+    }
 
     return this.getUsuario(id);
   }
@@ -324,8 +349,11 @@ export class AdminService {
 
       await manager.softDelete(DadosUsuario, { usuario: { id }, deletedAt: IsNull() });
       await manager.softDelete(EnderecoUsuario, { usuario: { id }, deletedAt: IsNull() });
+      await manager.increment(Usuario, { id }, 'tokenVersion', 1);
       await manager.softDelete(Usuario, id);
     });
+
+    this.coletasGateway.disconnectUser(Role.USUARIO, id);
   }
 
   async restaurarUsuario(id: number): Promise<Usuario> {
@@ -482,6 +510,7 @@ export class AdminService {
       catador.nomeCompleto = dto.nomeCompleto.trim();
     }
 
+    let emailAlterado = false;
     await this.dataSource.transaction(async (manager) => {
       await manager.save(Catador, catador);
 
@@ -495,6 +524,8 @@ export class AdminService {
             throw new ConflictException('E-mail já está em uso por outro catador.');
           }
           catador.dadosCatador.email = emailNorm;
+          emailAlterado = true;
+          await manager.increment(Catador, { id }, 'tokenVersion', 1);
         }
         if (dto.telefone !== undefined) {
           catador.dadosCatador.telefone = dto.telefone;
@@ -502,6 +533,10 @@ export class AdminService {
         await manager.save(DadosCatador, catador.dadosCatador);
       }
     });
+
+    if (emailAlterado) {
+      this.coletasGateway.disconnectUser(Role.CATADOR, id);
+    }
 
     return this.getCatador(id);
   }
@@ -541,8 +576,11 @@ export class AdminService {
       await manager.softDelete(DadosCatador, { catador: { id }, deletedAt: IsNull() });
       await manager.softDelete(VeiculoCatador, { catador: { id }, deletedAt: IsNull() });
       await manager.softDelete(RecusaPedido, { catador: { id }, deletedAt: IsNull() });
+      await manager.increment(Catador, { id }, 'tokenVersion', 1);
       await manager.softDelete(Catador, id);
     });
+
+    this.coletasGateway.disconnectUser(Role.CATADOR, id);
   }
 
   async restaurarCatador(id: number): Promise<Catador> {
@@ -950,8 +988,13 @@ export class AdminService {
       target.nivel = dto.nivel;
     }
 
+    let revogarSessoes = false;
+
     if (dto.email) {
       const emailNorm = dto.email.trim().toLowerCase();
+      if (emailNorm !== target.email) {
+        revogarSessoes = true;
+      }
       const dup = await this.adminRepository
         .createQueryBuilder('admin')
         .where('LOWER(admin.email) = :email', { email: emailNorm })
@@ -968,6 +1011,7 @@ export class AdminService {
 
     if (dto.senha) {
       target.senha = await bcrypt.hash(dto.senha, SALT_ROUNDS);
+      revogarSessoes = true;
     }
 
     if (dto.permissoes !== undefined) {
@@ -975,7 +1019,14 @@ export class AdminService {
     }
 
     if (dto.ativo !== undefined) {
+      if (dto.ativo === false && target.ativo) {
+        revogarSessoes = true;
+      }
       target.ativo = dto.ativo;
+    }
+
+    if (revogarSessoes) {
+      target.tokenVersion = (target.tokenVersion ?? 0) + 1;
     }
 
     return this.adminRepository.save(target);
@@ -1003,6 +1054,7 @@ export class AdminService {
     }
 
     await this.dataSource.transaction(async (manager) => {
+      await manager.increment(Administrador, { id }, 'tokenVersion', 1);
       await manager.update(Administrador, id, { ativo: false });
       await manager.softDelete(Administrador, id);
     });

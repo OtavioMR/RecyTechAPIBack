@@ -6,7 +6,9 @@ import { AdminService } from '../admin/admin.service';
 import { AdminLevel } from '../admin/enums/admin-level.enum';
 import { ALL_ADMIN_PERMISSIONS } from '../admin/enums/admin-permission.enum';
 import { CatadorService } from '../catador/catador.service';
+import { ColetasGateway } from '../realtime/coletas.gateway';
 import { Role } from './enums/role.enum';
+import type { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 
 /**
  * Serviço de autenticação JWT para Moradores (`usuario`) e Catadores (`catador`).
@@ -19,6 +21,7 @@ export class AuthService {
     private readonly catadorService: CatadorService,
     private readonly adminService: AdminService,
     private readonly jwtService: JwtService,
+    private readonly coletasGateway: ColetasGateway,
   ) {}
 
   /**
@@ -36,7 +39,11 @@ export class AuthService {
       throw new UnauthorizedException('Credenciais inválidas');
     }
 
-    const payload = { sub: dadosUsuario.usuario.id, role: Role.USUARIO };
+    const payload = {
+      sub: dadosUsuario.usuario.id,
+      role: Role.USUARIO,
+      tv: dadosUsuario.usuario.tokenVersion ?? 0,
+    };
     const access_token = this.jwtService.sign(payload);
 
     return {
@@ -68,7 +75,11 @@ export class AuthService {
       throw new UnauthorizedException('Credenciais inválidas');
     }
 
-    const payload = { sub: dadosCatador.catador.id, role: Role.CATADOR };
+    const payload = {
+      sub: dadosCatador.catador.id,
+      role: Role.CATADOR,
+      tv: dadosCatador.catador.tokenVersion ?? 0,
+    };
     const access_token = this.jwtService.sign(payload);
 
     return {
@@ -102,7 +113,7 @@ export class AuthService {
     const permissoes =
       admin.nivel === AdminLevel.SUPER_ADMIN ? [...ALL_ADMIN_PERMISSIONS] : admin.permissoes;
 
-    const payload = { sub: admin.id, role };
+    const payload = { sub: admin.id, role, tv: admin.tokenVersion ?? 0 };
     const access_token = this.jwtService.sign(payload);
 
     return {
@@ -117,5 +128,20 @@ export class AuthService {
         role,
       },
     };
+  }
+
+  /**
+   * Revoga no servidor todos os tokens da conta autenticada (incrementa `tokenVersion`)
+   * e derruba os sockets abertos (REC-08 / REC-10).
+   */
+  async logout(user: AuthenticatedUser): Promise<void> {
+    if (user.role === Role.USUARIO) {
+      await this.usuarioService.bumpTokenVersion(user.id);
+    } else if (user.role === Role.CATADOR) {
+      await this.catadorService.bumpTokenVersion(user.id);
+    } else {
+      await this.adminService.bumpTokenVersion(user.id);
+    }
+    this.coletasGateway.disconnectUser(user.role, user.id);
   }
 }

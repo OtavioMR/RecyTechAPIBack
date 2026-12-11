@@ -23,6 +23,12 @@ export class UpdateCatadorDto {
   @MaxLength(100)
   senha?: string;
 
+  @ApiPropertyOptional({ description: 'Senha atual (obrigatória ao alterar senha ou e-mail)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(72)
+  senhaAtual?: string;
+
   @ApiPropertyOptional({ description: 'Foto de perfil em Data URL (JPEG/PNG) ou null para remover', nullable: true })
   @IsOptional()
   @ValidateIf((_, v) => v !== null)

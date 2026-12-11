@@ -4,6 +4,7 @@ import { JwtModule, JwtSignOptions } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { AdminModule } from '../admin/admin.module';
 import { CatadorModule } from '../catador/catador.module';
+import { RealtimeModule } from '../realtime/realtime.module';
 import { UsuarioModule } from '../Usuario/usuario.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -19,6 +20,7 @@ import { JwtStrategy } from './jwt.strategy';
     UsuarioModule,
     CatadorModule,
     AdminModule,
+    RealtimeModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

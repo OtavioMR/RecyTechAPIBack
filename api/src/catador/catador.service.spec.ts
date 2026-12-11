@@ -4,6 +4,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource, IsNull } from 'typeorm';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { Pedido } from '../pedido/entity/pedido.entity';
+import { ColetasGateway } from '../realtime/coletas.gateway';
 import { RecusaPedido } from '../pedido/entity/recusa-pedido.entity';
 import { VeiculoCatador } from '../veiculo-catador/entity/veiculo.entity';
 import { CatadorService } from './catador.service';
@@ -29,6 +30,7 @@ describe('CatadorService', () => {
     save: jest.fn(async (_, entity) => ({ id: 1, ...entity })),
     count: jest.fn().mockResolvedValue(0),
     softDelete: jest.fn().mockResolvedValue({}),
+    increment: jest.fn().mockResolvedValue({}),
     createQueryBuilder: jest.fn(() => mockUpdateQb),
   };
   const mockDataSource = {
@@ -43,6 +45,7 @@ describe('CatadorService', () => {
         { provide: getRepositoryToken(Catador), useValue: mockCatadorRepo },
         { provide: getRepositoryToken(DadosCatador), useValue: mockDadosRepo },
         { provide: DataSource, useValue: mockDataSource },
+        { provide: ColetasGateway, useValue: { disconnectUser: jest.fn() } },
       ],
     }).compile();
 

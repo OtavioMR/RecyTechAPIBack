@@ -7,6 +7,7 @@ import { Administrador } from '../../src/admin/entity/administrador.entity';
 import { AdminLevel } from '../../src/admin/enums/admin-level.enum';
 import { ALL_ADMIN_PERMISSIONS } from '../../src/admin/enums/admin-permission.enum';
 import { AppModule } from '../../src/app.module';
+import { SocketIoAdapter } from '../../src/realtime/socket-io.adapter';
 
 /**
  * Inicializa a aplicação NestJS real em modo `test` usando as credenciais do `.env`
@@ -30,6 +31,8 @@ export async function createE2EApp(): Promise<{ app: INestApplication; dataSourc
     }),
   );
   app.useGlobalInterceptors(new ClassSerializerInterceptor(app.get(Reflector)));
+
+  app.useWebSocketAdapter(new SocketIoAdapter(app));
 
   await app.init();
   const dataSource = app.get(DataSource);

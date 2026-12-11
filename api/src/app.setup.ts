@@ -1,10 +1,12 @@
 import { ClassSerializerInterceptor, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { NextFunction, Request, Response } from 'express';
 import { json, urlencoded } from 'express';
 import helmet from 'helmet';
+import { resolveCorsOrigin, SocketIoAdapter } from './realtime/socket-io.adapter';
 
 /** Limite global de corpo JSON/urlencoded (REC-29). */
 export const DEFAULT_BODY_LIMIT = '100kb';
@@ -42,12 +44,15 @@ export function configureApp(app: NestExpressApplication): void {
   app.use(urlencoded({ extended: true, limit: DEFAULT_BODY_LIMIT }));
 
   // CORS configurável via variável de ambiente
-  const corsOrigin = process.env.CORS_ORIGIN || '*';
+  const corsOrigin = resolveCorsOrigin(app.get(ConfigService));
   app.enableCors({
-    origin: corsOrigin === '*' ? '*' : corsOrigin.split(',').map((o) => o.trim()),
+    origin: corsOrigin,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     allowedHeaders: 'Content-Type, Accept, Authorization',
   });
+
+  // Socket.IO com a mesma política de origens do CORS HTTP (REC-10)
+  app.useWebSocketAdapter(new SocketIoAdapter(app));
 
   // Validação rigorosa de DTOs: remove propriedades extras e rejeita payloads não permitidos
   app.useGlobalPipes(

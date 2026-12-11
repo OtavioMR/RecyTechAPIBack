@@ -88,6 +88,25 @@ export class AuthController {
   }
 
   /**
+   * Encerra a sessão no servidor: invalida todos os tokens emitidos para a conta.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Post('logout')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @SkipThrottle()
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Logout (revoga os tokens da conta)',
+    description:
+      'Incrementa a versão da sessão da conta autenticada (morador, catador ou administrador), invalidando todos os tokens emitidos e derrubando as conexões WebSocket.',
+  })
+  @ApiResponse({ status: 204, description: 'Sessão encerrada.' })
+  @ApiResponse({ status: 401, description: 'Token ausente ou inválido.' })
+  async logout(@CurrentUser() user: AuthenticatedUser): Promise<void> {
+    await this.authService.logout(user);
+  }
+
+  /**
    * Retorna os dados básicos e o papel do usuário/catador autenticado pelo token JWT.
    */
   @UseGuards(JwtAuthGuard)

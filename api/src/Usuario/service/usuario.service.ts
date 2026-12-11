@@ -6,6 +6,9 @@ import { DadosUsuario } from '../../Dados-Usuario/entity/dados-usuario.entity';
 import { EnderecoUsuario } from '../../endereco-usuario/entity/endereco-usuario.entity';
 import { Pedido } from '../../pedido/entity/pedido.entity';
 import { StatusPedido } from '../../pedido/enums/status-pedido.enum';
+import { Role } from '../../auth/enums/role.enum';
+import { assertSenhaAtual } from '../../auth/senha-atual.util';
+import { ColetasGateway } from '../../realtime/coletas.gateway';
 import { CreateUsuarioDto } from '../dto/create-usuario.dto';
 import { UpdateUsuarioDto } from '../dto/update-usuario.dto';
 import { Usuario } from '../entity/usuario.entity';
@@ -24,6 +27,7 @@ export class UsuarioService {
     @InjectRepository(DadosUsuario)
     private readonly dadosUsuarioRepository: Repository<DadosUsuario>,
     private readonly dataSource: DataSource,
+    private readonly coletasGateway: ColetasGateway,
   ) {}
 
   /**
@@ -89,6 +93,13 @@ export class UsuarioService {
   }
 
   /**
+   * Invalida todos os tokens emitidos para o morador (logout) — REC-08.
+   */
+  async bumpTokenVersion(id: number): Promise<void> {
+    await this.usuarioRepository.increment({ id }, 'tokenVersion', 1);
+  }
+
+  /**
    * Busca os dados do usuário pelo e-mail selecionando explicitamente `usuario.senha`
    * apenas para validação no fluxo de login.
    */
@@ -112,6 +123,18 @@ export class UsuarioService {
 
     if (!usuario) {
       throw new NotFoundException('Usuário não encontrado.');
+    }
+
+    // REC-09: trocar senha ou e-mail exige a senha atual do titular.
+    const emailMudou = !!dto.email && dto.email !== usuario.dadosUsuario?.emailUsuario;
+    const credenciaisMudaram = !!dto.senha || emailMudou;
+    if (credenciaisMudaram) {
+      const { senha: senhaHash } = await this.usuarioRepository
+        .createQueryBuilder('u')
+        .addSelect('u.senha')
+        .where('u.id = :id', { id })
+        .getOneOrFail();
+      await assertSenhaAtual(senhaHash, dto.senhaAtual);
     }
 
     if (dto.nomeCompleto) {
@@ -141,7 +164,14 @@ export class UsuarioService {
       if (dto.email && usuario.dadosUsuario) {
         await manager.save(DadosUsuario, usuario.dadosUsuario);
       }
+      if (credenciaisMudaram) {
+        await manager.increment(Usuario, { id }, 'tokenVersion', 1);
+      }
     });
+
+    if (credenciaisMudaram) {
+      this.coletasGateway.disconnectUser(Role.USUARIO, id);
+    }
 
     return this.findOne(id);
   }
@@ -187,7 +217,10 @@ export class UsuarioService {
 
       await manager.softDelete(DadosUsuario, { usuario: { id }, deletedAt: IsNull() });
       await manager.softDelete(EnderecoUsuario, { usuario: { id }, deletedAt: IsNull() });
+      await manager.increment(Usuario, { id }, 'tokenVersion', 1);
       await manager.softDelete(Usuario, id);
     });
+
+    this.coletasGateway.disconnectUser(Role.USUARIO, id);
   }
 }

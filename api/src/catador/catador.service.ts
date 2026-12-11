@@ -2,10 +2,13 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
 import { DataSource, In, IsNull, Repository } from 'typeorm';
+import { Role } from '../auth/enums/role.enum';
+import { assertSenhaAtual } from '../auth/senha-atual.util';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { Pedido } from '../pedido/entity/pedido.entity';
 import { RecusaPedido } from '../pedido/entity/recusa-pedido.entity';
 import { StatusPedido } from '../pedido/enums/status-pedido.enum';
+import { ColetasGateway } from '../realtime/coletas.gateway';
 import { VeiculoCatador } from '../veiculo-catador/entity/veiculo.entity';
 import { CreateCatadorDto } from './dto/create-catador.dto';
 import { UpdateCatadorDto } from './dto/update-catador.dto';
@@ -26,6 +29,7 @@ export class CatadorService {
     @InjectRepository(DadosCatador)
     private readonly dadosCatadorRepository: Repository<DadosCatador>,
     private readonly dataSource: DataSource,
+    private readonly coletasGateway: ColetasGateway,
   ) {}
 
   /**
@@ -90,6 +94,13 @@ export class CatadorService {
   }
 
   /**
+   * Invalida todos os tokens emitidos para o catador (logout) — REC-08.
+   */
+  async bumpTokenVersion(id: number): Promise<void> {
+    await this.catadorRepository.increment({ id }, 'tokenVersion', 1);
+  }
+
+  /**
    * Busca os dados do catador pelo e-mail selecionando explicitamente `catador.senha`
    * apenas para validação no fluxo de login.
    */
@@ -113,6 +124,18 @@ export class CatadorService {
 
     if (!catador) {
       throw new NotFoundException('Catador não encontrado.');
+    }
+
+    // REC-09: trocar senha ou e-mail exige a senha atual do titular.
+    const emailMudou = !!dto.email && dto.email !== catador.dadosCatador?.email;
+    const credenciaisMudaram = !!dto.senha || emailMudou;
+    if (credenciaisMudaram) {
+      const { senha: senhaHash } = await this.catadorRepository
+        .createQueryBuilder('c')
+        .addSelect('c.senha')
+        .where('c.id = :id', { id })
+        .getOneOrFail();
+      await assertSenhaAtual(senhaHash, dto.senhaAtual);
     }
 
     if (dto.nomeCompleto) {
@@ -142,7 +165,14 @@ export class CatadorService {
       if (dto.email && catador.dadosCatador) {
         await manager.save(DadosCatador, catador.dadosCatador);
       }
+      if (credenciaisMudaram) {
+        await manager.increment(Catador, { id }, 'tokenVersion', 1);
+      }
     });
+
+    if (credenciaisMudaram) {
+      this.coletasGateway.disconnectUser(Role.CATADOR, id);
+    }
 
     return this.findOne(id);
   }
@@ -212,7 +242,10 @@ export class CatadorService {
       await manager.softDelete(DadosCatador, { catador: { id }, deletedAt: IsNull() });
       await manager.softDelete(VeiculoCatador, { catador: { id }, deletedAt: IsNull() });
       await manager.softDelete(RecusaPedido, { catador: { id }, deletedAt: IsNull() });
+      await manager.increment(Catador, { id }, 'tokenVersion', 1);
       await manager.softDelete(Catador, id);
     });
+
+    this.coletasGateway.disconnectUser(Role.CATADOR, id);
   }
 }

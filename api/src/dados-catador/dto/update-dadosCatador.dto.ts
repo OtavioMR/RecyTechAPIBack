@@ -12,6 +12,12 @@ export class UpdateDadosCatadorDto {
   @MaxLength(20)
   telefone?: string;
 
+  @ApiPropertyOptional({ description: 'Senha atual (obrigatória ao alterar senha ou e-mail)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(72)
+  senhaAtual?: string;
+
   @ApiPropertyOptional({ example: 'carlos.contato@recytech.com', description: 'Novo e-mail de contato' })
   @IsOptional()
   @IsEmail({}, { message: 'Informe um e-mail válido.' })

@@ -50,7 +50,7 @@ describe('Soft Delete e Restauração Global (E2E)', () => {
       .post('/auth/login/usuario')
       .send({ email: 'morador.soft@recytech.com', senha: 'Password@123' })
       .expect(200);
-    const tokenM = loginM.body.access_token;
+    let tokenM = loginM.body.access_token;
     const moradorId = loginM.body.usuario.id;
 
     const end1 = await request(server)
@@ -255,10 +255,13 @@ describe('Soft Delete e Restauração Global (E2E)', () => {
     );
 
     // Morador consegue logar novamente e criar pedido3, que o Catador aceita
-    await request(server)
+    // O token antigo foi revogado na exclusão (REC-08): é preciso novo login.
+    await request(server).get('/auth/me').set('Authorization', `Bearer ${tokenM}`).expect(401);
+    const reLogin = await request(server)
       .post('/auth/login/usuario')
       .send({ email: 'morador.soft@recytech.com', senha: 'Password@123' })
       .expect(200);
+    tokenM = reLogin.body.access_token;
 
     const pedido3 = await request(server)
       .post('/pedidos')

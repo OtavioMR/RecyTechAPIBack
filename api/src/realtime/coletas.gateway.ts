@@ -1,4 +1,6 @@
 import { Logger } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
@@ -15,6 +17,8 @@ import { Repository } from 'typeorm';
 import { Role } from '../auth/enums/role.enum';
 import type { JwtPayload } from '../auth/jwt.strategy';
 import { Catador } from '../catador/entity/catador.entity';
+import { Usuario } from '../Usuario/entity/usuario.entity';
+import { CatadorLocalizacaoSocketDto } from './dto/catador-localizacao-socket.dto';
 
 export interface OnlineCatadorPresence {
   catadorId: number;
@@ -25,36 +29,34 @@ export interface OnlineCatadorPresence {
   updatedAt: Date | null;
 }
 
-interface LocalizacaoSocketPayload {
-  latitude?: number;
-  longitude?: number;
-  fonte?: 'gps' | 'ip';
-}
-
-const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
+/** Intervalo mínimo entre gravações SQL da localização de um mesmo catador (REC-10). */
+export const LOCALIZACAO_DB_THROTTLE_MS = 5_000;
+/** Maior atraso suportado por `setTimeout` (~24,8 dias). */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 /**
  * Gateway Socket.IO autenticado por JWT para acompanhamento e despacho em tempo real
  * no namespace `/coletas`.
  */
-@WebSocketGateway({
-  namespace: '/coletas',
-  cors: {
-    origin: CORS_ORIGIN === '*' ? '*' : CORS_ORIGIN.split(',').map((o) => o.trim()),
-    credentials: true,
-  },
-})
+// CORS do Socket.IO é configurado por `SocketIoAdapter` (via ConfigService), não aqui.
+@WebSocketGateway({ namespace: '/coletas' })
 export class ColetasGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
 
   private readonly logger = new Logger(ColetasGateway.name);
   private readonly onlineCatadores = new Map<number, OnlineCatadorPresence>();
+  /** Último UPDATE SQL de localização por catador (throttle). */
+  private readonly lastLocalizacaoDbWrite = new Map<number, number>();
+  /** Timers de expiração do JWT por socket. */
+  private readonly expiryTimers = new Map<string, NodeJS.Timeout>();
 
   constructor(
     private readonly jwtService: JwtService,
     @InjectRepository(Catador)
     private readonly catadorRepository: Repository<Catador>,
+    @InjectRepository(Usuario)
+    private readonly usuarioRepository: Repository<Usuario>,
   ) {}
 
   async handleConnection(client: Socket): Promise<void> {
@@ -71,8 +73,31 @@ export class ColetasGateway implements OnGatewayConnection, OnGatewayDisconnect 
         return;
       }
 
+      // Conta precisa existir (não removida) e a sessão não pode ter sido revogada (tv).
+      const conta =
+        payload.role === Role.USUARIO
+          ? await this.usuarioRepository.findOne({
+              where: { id: payload.sub },
+              select: ['id', 'tokenVersion'],
+            })
+          : await this.catadorRepository.findOne({
+              where: { id: payload.sub },
+              select: ['id', 'tokenVersion'],
+            });
+      if (!conta || payload.tv !== conta.tokenVersion) {
+        this.logger.debug(`Conexão WebSocket rejeitada (conta inválida/sessão revogada): ${client.id}`);
+        client.disconnect(true);
+        return;
+      }
+
+      // O cliente pode ter desconectado durante as consultas assíncronas.
+      if (client.disconnected) {
+        return;
+      }
+
       client.data.userId = payload.sub;
       client.data.role = payload.role;
+      this.scheduleExpiry(client, payload.exp);
 
       if (payload.role === Role.USUARIO) {
         await client.join(`usuario:${payload.sub}`);
@@ -108,6 +133,12 @@ export class ColetasGateway implements OnGatewayConnection, OnGatewayDisconnect 
   }
 
   handleDisconnect(client: Socket): void {
+    const timer = this.expiryTimers.get(client.id);
+    if (timer) {
+      clearTimeout(timer);
+      this.expiryTimers.delete(client.id);
+    }
+
     const userId = client.data?.userId as number | undefined;
     const role = client.data?.role as Role | undefined;
 
@@ -123,32 +154,61 @@ export class ColetasGateway implements OnGatewayConnection, OnGatewayDisconnect 
     presence.socketIds.delete(client.id);
     if (presence.socketIds.size === 0) {
       this.onlineCatadores.delete(userId);
+      this.lastLocalizacaoDbWrite.delete(userId);
     }
+  }
+
+  /**
+   * Derruba todas as conexões de uma conta (logout, troca de senha/e-mail, desativação/exclusão).
+   */
+  disconnectUser(role: Role | string, id: number): void {
+    if (!this.server) return;
+    let room: string;
+    if (role === Role.USUARIO) {
+      room = `usuario:${id}`;
+    } else if (role === Role.CATADOR) {
+      room = `catador:${id}`;
+    } else {
+      return; // admins não usam o WebSocket
+    }
+    this.server.in(room).disconnectSockets(true);
+    if (role === Role.CATADOR) {
+      this.onlineCatadores.delete(id);
+      this.lastLocalizacaoDbWrite.delete(id);
+    }
+  }
+
+  private scheduleExpiry(client: Socket, exp: number | undefined): void {
+    if (typeof exp !== 'number') return;
+    const ms = Math.min(Math.max(exp * 1000 - Date.now(), 0), MAX_TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      this.expiryTimers.delete(client.id);
+      client.disconnect(true);
+    }, ms);
+    timer.unref?.();
+    this.expiryTimers.set(client.id, timer);
   }
 
   @SubscribeMessage('catador:localizacao')
   async handleCatadorLocalizacao(
     @ConnectedSocket() client: Socket,
-    @MessageBody() body: LocalizacaoSocketPayload,
+    @MessageBody() body: unknown,
   ): Promise<void> {
     if (client.data?.role !== Role.CATADOR || !client.data?.userId) {
       return;
     }
 
-    const lat = Number(body?.latitude);
-    const lng = Number(body?.longitude);
-    if (
-      !Number.isFinite(lat) ||
-      !Number.isFinite(lng) ||
-      lat < -90 ||
-      lat > 90 ||
-      lng < -180 ||
-      lng > 180
-    ) {
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      return;
+    }
+    const dto = plainToInstance(CatadorLocalizacaoSocketDto, body);
+    if (validateSync(dto, { whitelist: true }).length > 0) {
       return;
     }
 
-    const fonte: 'gps' | 'ip' = body?.fonte === 'ip' ? 'ip' : 'gps';
+    const lat = dto.latitude;
+    const lng = dto.longitude;
+    const fonte: 'gps' | 'ip' = dto.fonte === 'ip' ? 'ip' : 'gps';
     const catadorId = client.data.userId as number;
     const agora = new Date();
 
@@ -169,12 +229,23 @@ export class ColetasGateway implements OnGatewayConnection, OnGatewayDisconnect 
       });
     }
 
-    await this.catadorRepository.update(catadorId, {
-      latitude: lat,
-      longitude: lng,
-      localizacaoFonte: fonte,
-      localizacaoAtualizadaEm: agora,
-    });
+    // Throttle: no máximo 1 UPDATE SQL a cada 5s por catador (a posição em memória é sempre atualizada).
+    const ultimo = this.lastLocalizacaoDbWrite.get(catadorId) ?? 0;
+    if (agora.getTime() - ultimo < LOCALIZACAO_DB_THROTTLE_MS) {
+      return;
+    }
+    this.lastLocalizacaoDbWrite.set(catadorId, agora.getTime());
+
+    try {
+      await this.catadorRepository.update(catadorId, {
+        latitude: lat,
+        longitude: lng,
+        localizacaoFonte: fonte,
+        localizacaoAtualizadaEm: agora,
+      });
+    } catch (error) {
+      this.logger.warn(`Falha ao gravar localização do catador ${catadorId}: ${String(error)}`);
+    }
   }
 
   /**
