@@ -1,3 +1,5 @@
+import { DISABLED_PROVIDERS_ENV, PROVIDER_IDS, PROVIDER_URL_ENV } from '../geocoding/geocoding.constants';
+
 export const NODE_ENVS = ['development', 'test', 'production'] as const;
 export type NodeEnv = (typeof NODE_ENVS)[number];
 
@@ -82,6 +84,37 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
   const trustProxy = str(config.TRUST_PROXY).trim();
   if (trustProxy !== '' && !/^\d+$/.test(trustProxy)) {
     throw new Error('TRUST_PROXY deve ser um inteiro >= 0 (número de proxies confiáveis).');
+  }
+
+  // Geocodificação (REC-27): provedores só por HTTPS, sem credenciais embutidas, sem query/fragmento.
+  for (const id of PROVIDER_IDS) {
+    const key = PROVIDER_URL_ENV[id];
+    const raw = str(config[key]).trim();
+    if (raw === '') continue;
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch {
+      throw new Error(`${key} deve ser uma URL válida.`);
+    }
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && !isProd)) {
+      throw new Error(`${key} deve usar https${isProd ? '' : ' (http só fora de produção)'}.`);
+    }
+    if (url.username || url.password || url.search || url.hash) {
+      throw new Error(`${key} não pode conter credenciais, query string ou fragmento.`);
+    }
+  }
+  const disabled = str(config[DISABLED_PROVIDERS_ENV]).trim();
+  if (disabled !== '') {
+    const invalid = disabled
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s !== '' && !(PROVIDER_IDS as string[]).includes(s));
+    if (invalid.length > 0) {
+      throw new Error(
+        `${DISABLED_PROVIDERS_ENV} contém provedor desconhecido: ${invalid.join(', ')}. Válidos: ${PROVIDER_IDS.join(', ')}.`,
+      );
+    }
   }
 
   return config;

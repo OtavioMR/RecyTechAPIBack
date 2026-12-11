@@ -74,4 +74,29 @@ describe('validateEnv (REC-21)', () => {
       expect(() => validateEnv({ ...base, SESSION_TTL_DAYS: '0' })).toThrow(/SESSION_TTL_DAYS/);
     });
   });
+
+  describe('geocodificação (REC-27)', () => {
+    const prod = { ...base, NODE_ENV: 'production', CORS_ORIGIN: 'https://a.com' };
+
+    it('aceita URL https e lista de provedores válida', () => {
+      expect(() =>
+        validateEnv({ ...prod, GEOCODING_NOMINATIM_URL: 'https://nominatim.interno.test', GEOCODING_DISABLED_PROVIDERS: 'ipwho, geojs' }),
+      ).not.toThrow();
+    });
+
+    it('rejeita http em produção, mas aceita fora dela', () => {
+      expect(() => validateEnv({ ...prod, GEOCODING_PHOTON_URL: 'http://photon.test' })).toThrow(/GEOCODING_PHOTON_URL/);
+      expect(() => validateEnv({ ...base, GEOCODING_PHOTON_URL: 'http://localhost:2322' })).not.toThrow();
+    });
+
+    it('rejeita URL inválida, com credenciais, query ou protocolo estranho', () => {
+      for (const v of ['nao-e-url', 'https://u:p@host.test', 'https://host.test/?a=1', 'file:///etc/passwd', 'javascript:alert(1)']) {
+        expect(() => validateEnv({ ...base, GEOCODING_VIACEP_URL: v })).toThrow(/GEOCODING_VIACEP_URL/);
+      }
+    });
+
+    it('rejeita provedor desconhecido em GEOCODING_DISABLED_PROVIDERS', () => {
+      expect(() => validateEnv({ ...base, GEOCODING_DISABLED_PROVIDERS: 'ipwho,google' })).toThrow(/google/);
+    });
+  });
 });

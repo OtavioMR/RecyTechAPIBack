@@ -20,6 +20,7 @@ import { PedidoModule } from './pedido/pedido.module';
 import { ItemPedidoModule } from './item-pedido/item-pedido.module';
 import { AdminModule } from './admin/admin.module';
 import { RealtimeModule } from './realtime/realtime.module';
+import { GeocodingModule } from './geocoding/geocoding.module';
 import { validateEnv } from './config/env.validation';
 
 @Module({
@@ -80,6 +81,7 @@ import { validateEnv } from './config/env.validation';
     ItemPedidoModule,
     AdminModule,
     RealtimeModule,
+    GeocodingModule,
   ],
   controllers: [AppController],
   providers: [

@@ -39,3 +39,16 @@ npm test
 # Testes E2E e de concorrência (conecta no DB_TEST_DATABASE do .env)
 npm run test:e2e
 ```
+
+## Geocodificação centralizada (REC-27)
+
+O navegador **não** acessa Nominatim, Photon, ViaCEP, ipwho.is nem get.geojs.io. Tudo passa por `GET /geocoding/*`
+(`places`, `reverse`, `forward`, `cep/:cep`, `cep-by-street`, `ip`), autenticado (morador/catador), somente leitura.
+
+- Provedores fixos em `src/geocoding/geocoding.constants.ts` (allowlist); URL base sobrescrevível por `GEOCODING_*_URL` (https em produção). `GEOCODING_DISABLED_PROVIDERS` desliga provedores.
+- Validação estrita (DTOs; texto sem caracteres de controle; coordenadas dentro do Brasil; UF/CEP por regex).
+- Limites: por IP (`@Throttle`, 120/min) e por conta (60/min, 429 + `Retry-After`); fila por provedor com intervalo mínimo (Nominatim ≤ 1 req/s) e disjuntor.
+- Timeout de 4–5 s por provedor, resposta ≤ 512 KB, sem redirecionamentos, erros genéricos (502/503) para o cliente.
+- Sem persistência nem cache de endereços/coordenadas; logs só registram provedor e tipo de falha. `Cache-Control: no-store`.
+- `/geocoding/ip` usa sempre o IP da própria requisição (configure `TRUST_PROXY` corretamente) e ignora IPs privados.
+- Defina `GEOCODING_CONTACT` (e-mail/URL institucional) para o User-Agent exigido pela política do Nominatim.
