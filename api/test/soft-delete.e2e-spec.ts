@@ -1,9 +1,8 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { AdminService } from '../src/admin/admin.service';
 import { AdminLevel } from '../src/admin/enums/admin-level.enum';
-import { createE2EApp, limparBancoE2E } from './helpers/e2e-app.helper';
+import { criarSuperAdminE2E, createE2EApp, limparBancoE2E } from './helpers/e2e-app.helper';
 
 describe('Soft Delete e Restauração Global (E2E)', () => {
   let app: INestApplication;
@@ -16,11 +15,11 @@ describe('Soft Delete e Restauração Global (E2E)', () => {
     dataSource = setup.dataSource;
     await limparBancoE2E(dataSource);
     await dataSource.query('TRUNCATE TABLE administradores RESTART IDENTITY CASCADE;');
-    await app.get(AdminService).ensureSuperAdminSeeded();
+    await criarSuperAdminE2E(dataSource, 'super.e2e@example.com', 'SenhaE2E#Teste123');
 
     const loginSuper = await request(app.getHttpServer())
       .post('/auth/login/admin')
-      .send({ email: 'otavvioo11@gmail.com', senha: 'senha123' })
+      .send({ email: 'super.e2e@example.com', senha: 'SenhaE2E#Teste123' })
       .expect(200);
     superToken = loginSuper.body.access_token;
   }, 30_000);
@@ -107,6 +106,12 @@ describe('Soft Delete e Restauração Global (E2E)', () => {
       .patch('/dados-catador/me')
       .set('Authorization', `Bearer ${tokenC}`)
       .send({ telefone: '11999990000' })
+      .expect(200);
+
+    await request(server)
+      .patch('/catadores/me/localizacao')
+      .set('Authorization', `Bearer ${tokenC}`)
+      .send({ latitude: -22.9, longitude: -47.06 })
       .expect(200);
 
     const veiculoRes = await request(server)

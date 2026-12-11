@@ -91,8 +91,8 @@ describe('AuthService', () => {
   it('deve autenticar Super Administrador e emitir JWT com role super_admin', async () => {
     mockAdminService.findByEmailWithPassword.mockResolvedValue({
       id: 1,
-      nomeCompleto: 'Otávio Monteiro Rodrigues',
-      email: 'otavvioo11@gmail.com',
+      nomeCompleto: 'Super Admin Teste',
+      email: 'admin@example.com',
       senha: 'hash',
       nivel: AdminLevel.SUPER_ADMIN,
       permissoes: ALL_ADMIN_PERMISSIONS,
@@ -100,7 +100,7 @@ describe('AuthService', () => {
     });
     (bcrypt.compare as jest.Mock).mockResolvedValue(true);
 
-    const res = await service.loginAdmin('otavvioo11@gmail.com', 'senha123');
+    const res = await service.loginAdmin('admin@example.com', 'SenhaExemplo#2024');
 
     expect(mockJwtService.sign).toHaveBeenCalledWith({ sub: 1, role: Role.SUPER_ADMIN });
     expect(res.administrador.role).toBe(Role.SUPER_ADMIN);

@@ -4,7 +4,6 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
-  OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
@@ -38,21 +37,14 @@ import {
 } from './enums/admin-level.enum';
 import {
   AdminPermission,
-  ALL_ADMIN_PERMISSIONS,
   DEFAULT_PERMISSIONS_BY_LEVEL,
   PERMISSION_CATALOG,
 } from './enums/admin-permission.enum';
 
 const SALT_ROUNDS = 12;
 
-export const SUPER_ADMIN_SEED = {
-  nomeCompleto: 'Otávio Monteiro Rodrigues',
-  email: 'otavvioo11@gmail.com',
-  senhaPlana: 'senha123',
-};
-
 @Injectable()
-export class AdminService implements OnModuleInit {
+export class AdminService {
   constructor(
     @InjectRepository(Administrador)
     private readonly adminRepository: Repository<Administrador>,
@@ -74,51 +66,6 @@ export class AdminService implements OnModuleInit {
     private readonly tipoLixoRepository: Repository<TipoLixo>,
     private readonly dataSource: DataSource,
   ) {}
-
-  async onModuleInit(): Promise<void> {
-    await this.ensureSuperAdminSeeded();
-  }
-
-  /**
-   * Garante de forma idempotente que o Super Administrador (Owner) exista no banco.
-   * Nunca há rota pública para cadastrar um Super Administrador.
-   */
-  async ensureSuperAdminSeeded(): Promise<Administrador> {
-    const emailNormalizado = SUPER_ADMIN_SEED.email.trim().toLowerCase();
-    const existente = await this.adminRepository.findOne({
-      where: { email: emailNormalizado },
-      withDeleted: true,
-    });
-
-    if (existente) {
-      if (
-        existente.deletedAt !== null ||
-        existente.nivel !== AdminLevel.SUPER_ADMIN ||
-        !existente.ativo ||
-        existente.permissoes.length !== ALL_ADMIN_PERMISSIONS.length
-      ) {
-        existente.deletedAt = null;
-        existente.nivel = AdminLevel.SUPER_ADMIN;
-        existente.permissoes = [...ALL_ADMIN_PERMISSIONS];
-        existente.ativo = true;
-        return this.adminRepository.save(existente);
-      }
-      return existente;
-    }
-
-    const senhaHash = await bcrypt.hash(SUPER_ADMIN_SEED.senhaPlana, SALT_ROUNDS);
-    const superAdmin = this.adminRepository.create({
-      nomeCompleto: SUPER_ADMIN_SEED.nomeCompleto,
-      email: emailNormalizado,
-      senha: senhaHash,
-      nivel: AdminLevel.SUPER_ADMIN,
-      permissoes: [...ALL_ADMIN_PERMISSIONS],
-      ativo: true,
-      criadoPorId: null,
-    });
-
-    return this.adminRepository.save(superAdmin);
-  }
 
   async findByEmailWithPassword(email: string): Promise<Administrador | null> {
     const emailNormalizado = email.trim().toLowerCase();

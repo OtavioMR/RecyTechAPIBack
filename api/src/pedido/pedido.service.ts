@@ -25,6 +25,12 @@ import { UpdateStatusPedidoDto } from './dto/update-status-pedido.dto';
 import { Pedido } from './entity/pedido.entity';
 import { RecusaPedido } from './entity/recusa-pedido.entity';
 import { StatusPedido } from './enums/status-pedido.enum';
+import { mascararPedidoParaCatador } from './pedido-privacy.util';
+
+/** Pedido pendente visto por um catador que ainda não o aceitou (payload reduzido). */
+export type PedidoDisponivel = ReturnType<typeof mascararPedidoParaCatador> & {
+  distanciaKm: number | null;
+};
 
 /**
  * Serviço central do domínio de coletas (`Pedido`), implementando:
@@ -153,57 +159,45 @@ export class PedidoService {
    */
   async findDisponiveisParaCatador(
     catadorId: number,
-  ): Promise<Array<Pedido & { distanciaKm: number | null }>> {
-    const [catador, pedidos] = await Promise.all([
-      this.catadorRepository.findOne({
-        where: { id: catadorId },
-        select: ['id', 'latitude', 'longitude'],
-      }),
-      this.pedidoRepository
-        .createQueryBuilder('pedido')
-        .withDeleted()
-        .leftJoinAndSelect('pedido.usuario', 'usuario')
-        .leftJoinAndSelect('pedido.endereco', 'endereco')
-        .leftJoinAndSelect('pedido.itens', 'itens')
-        .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo')
-        .where('pedido.deletedAt IS NULL')
-        .andWhere('pedido.status = :status', { status: StatusPedido.PENDENTE })
-        .andWhere('usuario.deletedAt IS NULL')
-        .andWhere((qb) => {
-          const subQuery = qb
-            .subQuery()
-            .select('recusa.id_pedido')
-            .from(RecusaPedido, 'recusa')
-            .where('recusa.id_catador = :catadorId')
-            .andWhere('recusa.deleted_at IS NULL')
-            .getQuery();
-          return `pedido.id NOT IN ${subQuery}`;
-        })
-        .setParameter('catadorId', catadorId)
-        .orderBy('pedido.criadoEm', 'ASC')
-        .getMany(),
-    ]);
+  ): Promise<PedidoDisponivel[]> {
+    const contexto = await this.carregarContextoCatador(catadorId);
+    if (!contexto) {
+      // Sem localização, telefone ou veículo: nenhuma coleta é exibida.
+      return [];
+    }
 
-    const catLat = catador?.latitude ?? null;
-    const catLng = catador?.longitude ?? null;
-    const { wave1Km } = getDispatchConfig();
+    const pedidos = await this.pedidoRepository
+      .createQueryBuilder('pedido')
+      .withDeleted()
+      .leftJoinAndSelect('pedido.usuario', 'usuario')
+      .leftJoinAndSelect('pedido.endereco', 'endereco')
+      .leftJoinAndSelect('pedido.itens', 'itens')
+      .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo')
+      .where('pedido.deletedAt IS NULL')
+      .andWhere('pedido.status = :status', { status: StatusPedido.PENDENTE })
+      .andWhere('usuario.deletedAt IS NULL')
+      .andWhere((qb) => {
+        const subQuery = qb
+          .subQuery()
+          .select('recusa.id_pedido')
+          .from(RecusaPedido, 'recusa')
+          .where('recusa.id_catador = :catadorId')
+          .andWhere('recusa.deleted_at IS NULL')
+          .getQuery();
+        return `pedido.id NOT IN ${subQuery}`;
+      })
+      .setParameter('catadorId', catadorId)
+      .orderBy('pedido.criadoEm', 'ASC')
+      .getMany();
 
-    const resultados: Array<Pedido & { distanciaKm: number | null }> = [];
+    const resultados: PedidoDisponivel[] = [];
 
     for (const pedido of pedidos) {
-      const endLat = pedido.endereco?.latitude ?? null;
-      const endLng = pedido.endereco?.longitude ?? null;
-
-      if (catLat != null && catLng != null && endLat != null && endLng != null) {
-        const distanciaKm = calculateDistanceKm(catLat, catLng, endLat, endLng);
-        const raioMax = pedido.raioAtualKm ?? wave1Km;
-        if (distanciaKm > raioMax) {
-          continue;
-        }
-        resultados.push(Object.assign(pedido, { distanciaKm }));
-      } else {
-        resultados.push(Object.assign(pedido, { distanciaKm: null }));
+      const distanciaKm = this.distanciaAtePedido(contexto, pedido);
+      if (distanciaKm != null && distanciaKm > this.raioDoPedido(pedido)) {
+        continue;
       }
+      resultados.push({ ...mascararPedidoParaCatador(pedido), distanciaKm });
     }
 
     resultados.sort((a, b) => {
@@ -225,22 +219,44 @@ export class PedidoService {
   /**
    * Retorna detalhes de um pedido respeitando o controle de acesso por papel e propriedade.
    */
-  async findOneAutorizado(id: number, user: AuthenticatedUser): Promise<Pedido> {
+  async findOneAutorizado(id: number, user: AuthenticatedUser): Promise<Pedido | PedidoDisponivel> {
     const pedido = await this.findByIdInternal(id);
 
-    if (user.role === Role.USUARIO && pedido.usuario.id !== user.id) {
-      throw new ForbiddenException('Você não tem permissão para visualizar este pedido.');
+    if (user.role === Role.USUARIO) {
+      if (pedido.usuario.id !== user.id) {
+        throw new ForbiddenException('Você não tem permissão para visualizar este pedido.');
+      }
+      return pedido;
     }
 
-    if (
-      user.role === Role.CATADOR &&
-      pedido.status !== StatusPedido.PENDENTE &&
-      pedido.catador?.id !== user.id
-    ) {
-      throw new ForbiddenException('Este pedido foi atribuído a outro catador.');
+    // Catador: dono (após o aceite) vê tudo; demais só enxergam pendentes dentro do seu escopo.
+    if (pedido.status !== StatusPedido.PENDENTE && pedido.catador?.id === user.id) {
+      return pedido;
     }
 
-    return pedido;
+    const naoEncontrado = new NotFoundException('Pedido de coleta não encontrado.');
+    if (pedido.status !== StatusPedido.PENDENTE) {
+      throw naoEncontrado;
+    }
+
+    const contexto = await this.carregarContextoCatador(user.id);
+    if (!contexto) {
+      throw naoEncontrado;
+    }
+
+    const recusado = await this.recusaRepository.findOne({
+      where: { pedido: { id }, catador: { id: user.id } },
+    });
+    if (recusado) {
+      throw naoEncontrado;
+    }
+
+    const distanciaKm = this.distanciaAtePedido(contexto, pedido);
+    if (distanciaKm != null && distanciaKm > this.raioDoPedido(pedido)) {
+      throw naoEncontrado;
+    }
+
+    return { ...mascararPedidoParaCatador(pedido), distanciaKm };
   }
 
   /**
@@ -265,6 +281,13 @@ export class PedidoService {
     if (totalVeiculos === 0) {
       throw new BadRequestException(
         'Cadastre pelo menos 1 veículo em /veiculos antes de aceitar coletas.',
+      );
+    }
+
+    const contexto = await this.carregarContextoCatador(catadorId);
+    if (!contexto) {
+      throw new BadRequestException(
+        'Atualize sua localização antes de aceitar coletas.',
       );
     }
 
@@ -298,6 +321,20 @@ export class PedidoService {
         throw new ConflictException(
           'Esta coleta já foi aceita por outro catador ou não está mais disponível.',
         );
+      }
+
+      const enderecoPedido = await manager.findOne(Pedido, {
+        where: { id },
+        relations: { endereco: true },
+        loadEagerRelations: false,
+        withDeleted: true,
+      });
+      const distanciaKm = this.distanciaAtePedido(
+        contexto,
+        enderecoPedido ?? ({ endereco: null } as unknown as Pedido),
+      );
+      if (distanciaKm != null && distanciaKm > this.raioDoPedido(pedido)) {
+        throw new ForbiddenException('Esta coleta está fora do seu raio de atendimento.');
       }
 
       await manager
@@ -492,5 +529,51 @@ export class PedidoService {
     }
 
     return pedido;
+  }
+
+  /**
+   * Retorna a localização do catador somente se ele estiver apto (localização + telefone + veículo).
+   */
+  private async carregarContextoCatador(
+    catadorId: number,
+  ): Promise<{ latitude: number; longitude: number } | null> {
+    const [catador, dados, totalVeiculos] = await Promise.all([
+      this.catadorRepository.findOne({
+        where: { id: catadorId },
+        select: ['id', 'latitude', 'longitude'],
+      }),
+      this.dadosCatadorRepository.findOne({ where: { catador: { id: catadorId } } }),
+      this.veiculoRepository.count({ where: { catador: { id: catadorId } } }),
+    ]);
+
+    if (
+      catador?.latitude == null ||
+      catador.longitude == null ||
+      !dados?.telefone?.trim() ||
+      totalVeiculos === 0
+    ) {
+      return null;
+    }
+
+    return { latitude: catador.latitude, longitude: catador.longitude };
+  }
+
+  private raioDoPedido(pedido: Pedido): number {
+    return pedido.raioAtualKm ?? getDispatchConfig().wave1Km;
+  }
+
+  /**
+   * Distância catador -> endereço do pedido; `null` quando o endereço não possui coordenadas.
+   */
+  private distanciaAtePedido(
+    origem: { latitude: number; longitude: number },
+    pedido: Pedido,
+  ): number | null {
+    const lat = pedido.endereco?.latitude ?? null;
+    const lng = pedido.endereco?.longitude ?? null;
+    if (lat == null || lng == null) {
+      return null;
+    }
+    return calculateDistanceKm(origem.latitude, origem.longitude, lat, lng);
   }
 }

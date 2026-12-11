@@ -23,7 +23,7 @@ describe('CatadorController', () => {
   });
 
   it('deve gerenciar perfil do catador autenticado', async () => {
-    await expect(controller.getProfile(user)).resolves.toEqual({ id: 1 });
+    await expect(controller.getProfile(user)).resolves.toMatchObject({ id: 1 });
     await expect(controller.removeProfile(user)).resolves.toBeUndefined();
   });
 });

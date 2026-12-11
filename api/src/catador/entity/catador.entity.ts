@@ -19,15 +19,19 @@ export class Catador {
   @Column({ type: 'text', nullable: true })
   avatarUrl: string | null;
 
+  @Exclude()
   @Column({ type: 'double precision', nullable: true })
   latitude: number | null;
 
+  @Exclude()
   @Column({ type: 'double precision', nullable: true })
   longitude: number | null;
 
+  @Exclude()
   @Column({ name: 'localizacao_fonte', type: 'varchar', length: 10, nullable: true })
   localizacaoFonte: 'gps' | 'ip' | null;
 
+  @Exclude()
   @Column({ name: 'localizacao_atualizada_em', type: 'timestamp', nullable: true })
   localizacaoAtualizadaEm: Date | null;
 

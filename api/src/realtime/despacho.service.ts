@@ -5,6 +5,10 @@ import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { Pedido } from '../pedido/entity/pedido.entity';
 import { RecusaPedido } from '../pedido/entity/recusa-pedido.entity';
 import { StatusPedido } from '../pedido/enums/status-pedido.enum';
+import {
+  mascararPedidoParaCatador,
+  removerLocalizacaoDoCatador,
+} from '../pedido/pedido-privacy.util';
 import { VeiculoCatador } from '../veiculo-catador/entity/veiculo.entity';
 import { ColetasGateway, type OnlineCatadorPresence } from './coletas.gateway';
 import { calculateDistanceKm, getDispatchConfig } from './geo.util';
@@ -158,7 +162,7 @@ export class DespachoService implements OnModuleInit, OnModuleDestroy {
       catadorId,
     );
     this.gateway.emitToUsuario(pedido.usuario.id, 'pedido:atualizado', {
-      pedido,
+      pedido: removerLocalizacaoDoCatador(pedido),
       evento: 'aceito',
     });
   }
@@ -168,7 +172,7 @@ export class DespachoService implements OnModuleInit, OnModuleDestroy {
     evento: 'a_caminho' | 'em_coleta' | 'concluido' | 'cancelado_catador',
   ): void {
     this.gateway.emitToUsuario(pedido.usuario.id, 'pedido:atualizado', {
-      pedido,
+      pedido: removerLocalizacaoDoCatador(pedido),
       evento,
     });
   }
@@ -176,7 +180,7 @@ export class DespachoService implements OnModuleInit, OnModuleDestroy {
   async notificarDesistenciaCatador(pedido: Pedido): Promise<void> {
     this.notifiedCatadoresByPedido.delete(pedido.id);
     this.gateway.emitToUsuario(pedido.usuario.id, 'pedido:atualizado', {
-      pedido,
+      pedido: removerLocalizacaoDoCatador(pedido),
       evento: 'desistencia',
     });
     await this.despacharNovoPedido(pedido);
@@ -191,7 +195,7 @@ export class DespachoService implements OnModuleInit, OnModuleDestroy {
 
     if (catadorAnteriorId) {
       this.gateway.emitToCatador(catadorAnteriorId, 'pedido:cancelado', {
-        pedido,
+        pedido: removerLocalizacaoDoCatador(pedido),
         motivo: pedido.motivoCancelamento,
       });
     }
@@ -230,13 +234,13 @@ export class DespachoService implements OnModuleInit, OnModuleDestroy {
 
         notified.add(catador.catadorId);
         this.gateway.emitToCatador(catador.catadorId, 'pedido:novo', {
-          ...pedido,
+          ...mascararPedidoParaCatador(pedido),
           distanciaKm,
         });
       } else {
         notified.add(catador.catadorId);
         this.gateway.emitToCatador(catador.catadorId, 'pedido:novo', {
-          ...pedido,
+          ...mascararPedidoParaCatador(pedido),
           distanciaKm: null,
         });
       }
@@ -286,13 +290,16 @@ export class DespachoService implements OnModuleInit, OnModuleDestroy {
     const comVeiculoSet = new Set(veiculosRows.map((row) => Number(row.catadorId)));
     const ocupadosSet = new Set(pedidosAtivos.map((row) => Number(row.catadorId)));
 
-    const destinatarios = online.filter((c) => !recusadosSet.has(c.catadorId));
-    const livresProntos = destinatarios.filter(
+    // Só recebem `pedido:novo` catadores aptos: com localização, telefone e veículo.
+    const destinatarios = online.filter(
       (c) =>
+        !recusadosSet.has(c.catadorId) &&
+        c.latitude != null &&
+        c.longitude != null &&
         comTelefoneSet.has(c.catadorId) &&
-        comVeiculoSet.has(c.catadorId) &&
-        !ocupadosSet.has(c.catadorId),
+        comVeiculoSet.has(c.catadorId),
     );
+    const livresProntos = destinatarios.filter((c) => !ocupadosSet.has(c.catadorId));
 
     return { destinatarios, livresProntos };
   }

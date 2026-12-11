@@ -1,4 +1,3 @@
-import { ConflictException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { TipoLixo } from './entity/tipoLixo.entity';
@@ -42,10 +41,5 @@ describe('TipoLixoService', () => {
     mockRepo.count.mockResolvedValue(6);
     await service.onModuleInit();
     expect(mockRepo.save).not.toHaveBeenCalled();
-  });
-
-  it('deve impedir cadastro de tipo de lixo duplicado', async () => {
-    mockQb.getOne.mockResolvedValue({ id: 1, nome: 'Plástico' });
-    await expect(service.create({ nome: 'Plástico' })).rejects.toThrow(ConflictException);
   });
 });

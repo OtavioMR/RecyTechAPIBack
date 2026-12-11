@@ -112,6 +112,7 @@ describe('PedidoService', () => {
   it('deve lançar ConflictException (409) se pedido já foi aceito por outro catador', async () => {
     mockDadosCatadorRepo.findOne.mockResolvedValue({ id: 1, telefone: '11999990000' });
     mockVeiculoRepo.count.mockResolvedValue(1);
+    mockCatadorRepo.findOne.mockResolvedValue({ id: 5, latitude: -23.55, longitude: -46.63 });
     mockLockQb.getOne.mockResolvedValue({ id: 10, status: StatusPedido.ACEITO });
 
     await expect(service.aceitar(10, 5)).rejects.toThrow(ConflictException);
@@ -133,6 +134,7 @@ describe('PedidoService', () => {
   it('deve impedir que catador aceite uma segunda coleta enquanto já tem uma ativa', async () => {
     mockDadosCatadorRepo.findOne.mockResolvedValue({ id: 1, telefone: '11999990000' });
     mockVeiculoRepo.count.mockResolvedValue(1);
+    mockCatadorRepo.findOne.mockResolvedValue({ id: 5, latitude: -23.55, longitude: -46.63 });
     mockManager.findOne.mockResolvedValue({ id: 99, status: StatusPedido.ACEITO });
 
     await expect(service.aceitar(10, 5)).rejects.toThrow(ConflictException);
@@ -144,6 +146,8 @@ describe('PedidoService', () => {
       latitude: -23.55052,
       longitude: -46.633308,
     });
+    mockDadosCatadorRepo.findOne.mockResolvedValue({ id: 1, telefone: '11999990000' });
+    mockVeiculoRepo.count.mockResolvedValue(1);
 
     const pedidoLonge = {
       id: 1,
@@ -178,5 +182,20 @@ describe('PedidoService', () => {
     const disponiveis = await service.findDisponiveisParaCatador(5);
     expect(disponiveis.map((p) => p.id)).toEqual([3, 2]);
     expect(disponiveis[0].distanciaKm).toBeLessThan(disponiveis[1].distanciaKm!);
+  });
+
+  it('deve retornar lista vazia para catador sem localização, telefone ou veículo', async () => {
+    mockCatadorRepo.findOne.mockResolvedValue({ id: 5, latitude: null, longitude: null });
+    mockDadosCatadorRepo.findOne.mockResolvedValue({ id: 1, telefone: '11999990000' });
+    mockVeiculoRepo.count.mockResolvedValue(1);
+    await expect(service.findDisponiveisParaCatador(5)).resolves.toEqual([]);
+    expect(mockPedidoRepo.createQueryBuilder).not.toHaveBeenCalled();
+  });
+
+  it('deve rejeitar aceite de catador sem localização', async () => {
+    mockDadosCatadorRepo.findOne.mockResolvedValue({ id: 1, telefone: '11999990000' });
+    mockVeiculoRepo.count.mockResolvedValue(1);
+    mockCatadorRepo.findOne.mockResolvedValue({ id: 5, latitude: null, longitude: null });
+    await expect(service.aceitar(10, 5)).rejects.toThrow(BadRequestException);
   });
 });

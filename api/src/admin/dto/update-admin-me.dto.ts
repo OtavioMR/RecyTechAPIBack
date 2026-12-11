@@ -2,7 +2,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsOptional, IsString, MinLength } from 'class-validator';
 
 export class UpdateAdminMeDto {
-  @ApiPropertyOptional({ example: 'Otávio Monteiro Rodrigues' })
+  @ApiPropertyOptional({ example: 'Maria Exemplo' })
   @IsOptional()
   @IsString()
   @MinLength(3)
