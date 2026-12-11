@@ -7,12 +7,16 @@ import { AdminService } from '../admin/admin.service';
 import { AdminLevel } from '../admin/enums/admin-level.enum';
 import { ALL_ADMIN_PERMISSIONS } from '../admin/enums/admin-permission.enum';
 import { CatadorService } from '../catador/catador.service';
+import { JWT_ALGORITHM, JWT_ISSUER } from './jwt.constants';
 import { Role } from './enums/role.enum';
 import { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 
 export interface JwtPayload {
   sub: number;
   role: Role;
+  /** Versão da sessão (`tokenVersion` da conta no momento da emissão). */
+  tv: number;
+  exp?: number;
 }
 
 /**
@@ -30,6 +34,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
+      algorithms: [JWT_ALGORITHM],
+      issuer: JWT_ISSUER,
       secretOrKey: configService.getOrThrow<string>('JWT_SECRET'),
     });
   }
@@ -44,6 +50,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       if (!usuario) {
         throw new UnauthorizedException('Token inválido ou usuário não encontrado.');
       }
+      this.assertTokenVersion(payload, usuario.tokenVersion);
 
       return {
         id: usuario.id,
@@ -59,6 +66,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       if (!catador) {
         throw new UnauthorizedException('Token inválido ou catador não encontrado.');
       }
+      this.assertTokenVersion(payload, catador.tokenVersion);
 
       return {
         id: catador.id,
@@ -74,6 +82,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       if (!admin || !admin.ativo) {
         throw new UnauthorizedException('Token inválido ou administrador inativo.');
       }
+      this.assertTokenVersion(payload, admin.tokenVersion);
 
       const role = admin.nivel === AdminLevel.SUPER_ADMIN ? Role.SUPER_ADMIN : Role.ADMIN;
       const permissoes =
@@ -90,5 +99,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     throw new UnauthorizedException('Papel de usuário inválido no token.');
+  }
+
+  /** Rejeita tokens revogados (logout, troca de senha/e-mail, desativação) — REC-08. */
+  private assertTokenVersion(payload: JwtPayload, tokenVersion: number): void {
+    if (payload.tv !== tokenVersion) {
+      throw new UnauthorizedException('Sessão encerrada. Faça login novamente.');
+    }
   }
 }

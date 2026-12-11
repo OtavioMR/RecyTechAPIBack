@@ -123,6 +123,12 @@ describe('Fluxo Completo de Coleta Uber/99 (E2E)', () => {
       .send({ placa: 'REC2026', modelo: 'Fiorino', porte: 'medio' })
       .expect(201);
 
+    await request(server)
+      .patch('/catadores/me/localizacao')
+      .set('Authorization', `Bearer ${tokenC2}`)
+      .send({ latitude: -22.9, longitude: -47.06 })
+      .expect(200);
+
     // 7. Catador 1 recusa o pedido -> some apenas para Catador 1, continua pendente para Catador 2
     await request(server)
       .post(`/pedidos/${pedidoId}/recusar`)

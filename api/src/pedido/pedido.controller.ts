@@ -9,9 +9,13 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { PaginacaoQueryDto } from '../common/dto/paginacao-query.dto';
+import { responderPaginado } from '../common/util/paginacao-resposta.util';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '../auth/enums/role.enum';
@@ -42,8 +46,8 @@ export class PedidoController {
   })
   @ApiResponse({ status: 201, description: 'Pedido criado com sucesso.' })
   @ApiResponse({ status: 400, description: 'Itens inválidos ou duplicados.' })
-  @ApiResponse({ status: 403, description: 'Endereço não pertence ao morador ou perfil inválido.' })
-  @ApiResponse({ status: 404, description: 'Endereço não encontrado.' })
+  @ApiResponse({ status: 404, description: 'Endereço não encontrado (ou pertencente a outro morador).' })
+  @ApiResponse({ status: 409, description: 'Limite de 3 pedidos pendentes simultâneos atingido.' })
   create(@Body() dto: CreatePedidoDto, @CurrentUser() user: AuthenticatedUser) {
     return this.pedidoService.create(dto, user.id);
   }
@@ -55,8 +59,12 @@ export class PedidoController {
     description: 'Morador lista pedidos que criou; Catador lista coletas que aceitou/concluiu.',
   })
   @ApiResponse({ status: 200, description: 'Lista retornada com sucesso.' })
-  findMeus(@CurrentUser() user: AuthenticatedUser, @Query() filtro: FiltroPedidosDto) {
-    return this.pedidoService.findMeusPedidos(user, filtro.status);
+  async findMeus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() filtro: FiltroPedidosDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return responderPaginado(res, await this.pedidoService.findMeusPedidos(user, filtro.status, filtro));
   }
 
   @Roles(Role.CATADOR)
@@ -66,8 +74,12 @@ export class PedidoController {
     description: 'Retorna pedidos `pendente`, excluindo os que este catador já recusou.',
   })
   @ApiResponse({ status: 200, description: 'Lista de coletas disponíveis.' })
-  findDisponiveis(@CurrentUser() user: AuthenticatedUser) {
-    return this.pedidoService.findDisponiveisParaCatador(user.id);
+  async findDisponiveis(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() paginacao: PaginacaoQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return responderPaginado(res, await this.pedidoService.findDisponiveisParaCatador(user.id, paginacao));
   }
 
   @Roles(Role.USUARIO, Role.CATADOR)
@@ -75,8 +87,7 @@ export class PedidoController {
   @ApiOperation({ summary: 'Consultar detalhes de um pedido' })
   @ApiParam({ name: 'id', type: Number })
   @ApiResponse({ status: 200, description: 'Detalhes do pedido.' })
-  @ApiResponse({ status: 403, description: 'Sem permissão para visualizar este pedido.' })
-  @ApiResponse({ status: 404, description: 'Pedido não encontrado.' })
+  @ApiResponse({ status: 404, description: 'Pedido não encontrado (ou de outro morador).' })
   findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
     return this.pedidoService.findOneAutorizado(id, user);
   }
@@ -122,7 +133,7 @@ export class PedidoController {
   @ApiParam({ name: 'id', type: Number })
   @ApiResponse({ status: 200, description: 'Status atualizado com sucesso.' })
   @ApiResponse({ status: 400, description: 'Transição de status inválida.' })
-  @ApiResponse({ status: 403, description: 'Apenas o catador atribuído pode alterar.' })
+  @ApiResponse({ status: 404, description: 'Pedido inexistente ou não atribuído a este catador.' })
   atualizarStatus(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateStatusPedidoDto,
@@ -140,7 +151,7 @@ export class PedidoController {
   })
   @ApiParam({ name: 'id', type: Number })
   @ApiResponse({ status: 200, description: 'Pedido cancelado com sucesso.' })
-  @ApiResponse({ status: 403, description: 'Pedido pertence a outro morador.' })
+  @ApiResponse({ status: 404, description: 'Pedido inexistente ou de outro morador.' })
   @ApiResponse({ status: 409, description: 'Pedido já em andamento ou finalizado.' })
   cancelar(
     @Param('id', ParseIntPipe) id: number,

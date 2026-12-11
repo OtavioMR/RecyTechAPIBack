@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { RealtimeModule } from '../realtime/realtime.module';
 import { Catador } from '../catador/entity/catador.entity';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { DadosUsuario } from '../Dados-Usuario/entity/dados-usuario.entity';
@@ -25,6 +26,7 @@ import { Administrador } from './entity/administrador.entity';
       Pedido,
       TipoLixo,
     ]),
+    RealtimeModule,
   ],
   controllers: [AdminController],
   providers: [AdminService],

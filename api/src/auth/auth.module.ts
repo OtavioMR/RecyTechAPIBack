@@ -4,11 +4,13 @@ import { JwtModule, JwtSignOptions } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { AdminModule } from '../admin/admin.module';
 import { CatadorModule } from '../catador/catador.module';
+import { RealtimeModule } from '../realtime/realtime.module';
 import { UsuarioModule } from '../Usuario/usuario.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { PermissionsGuard } from './guards/permissions.guard';
 import { RolesGuard } from './guards/roles.guard';
+import { JWT_ALGORITHM, JWT_ISSUER } from './jwt.constants';
 import { JwtStrategy } from './jwt.strategy';
 
 @Module({
@@ -18,6 +20,7 @@ import { JwtStrategy } from './jwt.strategy';
     UsuarioModule,
     CatadorModule,
     AdminModule,
+    RealtimeModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
@@ -25,7 +28,8 @@ import { JwtStrategy } from './jwt.strategy';
         const expiresIn = config.get<string>('JWT_EXPIRES_IN', '1h') as JwtSignOptions['expiresIn'];
         return {
           secret: config.getOrThrow<string>('JWT_SECRET'),
-          signOptions: { expiresIn },
+          signOptions: { expiresIn, algorithm: JWT_ALGORITHM, issuer: JWT_ISSUER },
+          verifyOptions: { algorithms: [JWT_ALGORITHM], issuer: JWT_ISSUER },
         };
       },
     }),

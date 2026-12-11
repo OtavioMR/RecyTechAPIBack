@@ -10,9 +10,12 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { responderPaginado } from '../common/util/paginacao-resposta.util';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -25,6 +28,8 @@ import { StatusPedido } from '../pedido/enums/status-pedido.enum';
 import { CreateTipoLixoDto } from '../tipo-lixo/dto/create-tipo-lixo.dto';
 import { AdminService } from './admin.service';
 import { AdminUpdateCatadorDto } from './dto/admin-update-catador.dto';
+import { AdminListBuscaQueryDto, AdminListQueryDto } from './dto/admin-list-query.dto';
+import { AdminListPedidosQueryDto } from './dto/admin-list-pedidos-query.dto';
 import { AdminUpdatePedidoStatusDto } from './dto/admin-update-pedido-status.dto';
 import { AdminUpdateTipoLixoDto } from './dto/admin-update-tipo-lixo.dto';
 import { AdminUpdateUsuarioDto } from './dto/admin-update-usuario.dto';
@@ -75,11 +80,14 @@ export class AdminController {
   @ApiQuery({ name: 'busca', required: false })
   @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar todos os moradores cadastrados' })
-  listUsuarios(
-    @Query('busca') busca?: string,
-    @Query('incluirRemovidos') incluirRemovidos?: string,
+  async listUsuarios(
+    @Query() query: AdminListBuscaQueryDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
-    return this.adminService.listUsuarios(busca, incluirRemovidos === 'true');
+    return responderPaginado(
+      res,
+      await this.adminService.listUsuarios({ ...query, incluirRemovidos: query.incluirRemovidos === 'true' }),
+    );
   }
 
   @RequirePermissions(AdminPermission.USUARIOS_VER)
@@ -124,8 +132,11 @@ export class AdminController {
   @Get('enderecos')
   @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar todos os endereços cadastrados' })
-  listEnderecos(@Query('incluirRemovidos') incluirRemovidos?: string) {
-    return this.adminService.listEnderecos(incluirRemovidos === 'true');
+  async listEnderecos(@Query() query: AdminListQueryDto, @Res({ passthrough: true }) res: Response) {
+    return responderPaginado(
+      res,
+      await this.adminService.listEnderecos({ ...query, incluirRemovidos: query.incluirRemovidos === 'true' }),
+    );
   }
 
   @RequirePermissions(AdminPermission.USUARIOS_GERENCIAR)
@@ -151,11 +162,14 @@ export class AdminController {
   @ApiQuery({ name: 'busca', required: false })
   @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar todos os catadores parceiros' })
-  listCatadores(
-    @Query('busca') busca?: string,
-    @Query('incluirRemovidos') incluirRemovidos?: string,
+  async listCatadores(
+    @Query() query: AdminListBuscaQueryDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
-    return this.adminService.listCatadores(busca, incluirRemovidos === 'true');
+    return responderPaginado(
+      res,
+      await this.adminService.listCatadores({ ...query, incluirRemovidos: query.incluirRemovidos === 'true' }),
+    );
   }
 
   @RequirePermissions(AdminPermission.CATADORES_VER)
@@ -200,8 +214,11 @@ export class AdminController {
   @Get('veiculos')
   @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar todos os veículos cadastrados' })
-  listVeiculos(@Query('incluirRemovidos') incluirRemovidos?: string) {
-    return this.adminService.listVeiculos(incluirRemovidos === 'true');
+  async listVeiculos(@Query() query: AdminListQueryDto, @Res({ passthrough: true }) res: Response) {
+    return responderPaginado(
+      res,
+      await this.adminService.listVeiculos({ ...query, incluirRemovidos: query.incluirRemovidos === 'true' }),
+    );
   }
 
   @RequirePermissions(AdminPermission.CATADORES_GERENCIAR)
@@ -227,11 +244,14 @@ export class AdminController {
   @ApiQuery({ name: 'status', required: false, enum: StatusPedido })
   @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar todas as coletas / chamadas da plataforma' })
-  listPedidos(
-    @Query('status') status?: StatusPedido,
-    @Query('incluirRemovidos') incluirRemovidos?: string,
+  async listPedidos(
+    @Query() query: AdminListPedidosQueryDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
-    return this.adminService.listPedidos(status, incluirRemovidos === 'true');
+    return responderPaginado(
+      res,
+      await this.adminService.listPedidos(query.status, query.incluirRemovidos === 'true', query),
+    );
   }
 
   @RequirePermissions(AdminPermission.PEDIDOS_VER)
@@ -279,8 +299,11 @@ export class AdminController {
   @Get('tipos-lixo')
   @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar todas as categorias de lixo reciclável (ativas e inativas)' })
-  listTiposLixo(@Query('incluirRemovidos') incluirRemovidos?: string) {
-    return this.adminService.listTiposLixo(incluirRemovidos === 'true');
+  async listTiposLixo(@Query() query: AdminListQueryDto, @Res({ passthrough: true }) res: Response) {
+    return responderPaginado(
+      res,
+      await this.adminService.listTiposLixo({ ...query, incluirRemovidos: query.incluirRemovidos === 'true' }),
+    );
   }
 
   @RequirePermissions(AdminPermission.TIPOS_LIXO_GERENCIAR)
@@ -320,8 +343,11 @@ export class AdminController {
   @Get('administradores')
   @ApiQuery({ name: 'incluirRemovidos', required: false, type: Boolean })
   @ApiOperation({ summary: 'Listar equipe de administradores e suas permissões' })
-  listAdmins(@Query('incluirRemovidos') incluirRemovidos?: string) {
-    return this.adminService.listAdmins(incluirRemovidos === 'true');
+  async listAdmins(@Query() query: AdminListQueryDto, @Res({ passthrough: true }) res: Response) {
+    return responderPaginado(
+      res,
+      await this.adminService.listAdmins({ ...query, incluirRemovidos: query.incluirRemovidos === 'true' }),
+    );
   }
 
   @RequirePermissions(AdminPermission.ADMINS_GERENCIAR)

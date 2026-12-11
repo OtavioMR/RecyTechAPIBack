@@ -11,10 +11,11 @@ import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { DadosUsuario } from '../Dados-Usuario/entity/dados-usuario.entity';
 import { EnderecoUsuario } from '../endereco-usuario/entity/endereco-usuario.entity';
 import { Pedido } from '../pedido/entity/pedido.entity';
+import { ColetasGateway } from '../realtime/coletas.gateway';
 import { TipoLixo } from '../tipo-lixo/entity/tipoLixo.entity';
 import { Usuario } from '../Usuario/entity/usuario.entity';
 import { VeiculoCatador } from '../veiculo-catador/entity/veiculo.entity';
-import { AdminService, SUPER_ADMIN_SEED } from './admin.service';
+import { AdminService } from './admin.service';
 import { Administrador } from './entity/administrador.entity';
 import { AdminLevel } from './enums/admin-level.enum';
 import { AdminPermission, ALL_ADMIN_PERMISSIONS } from './enums/admin-permission.enum';
@@ -53,6 +54,7 @@ describe('AdminService & PermissionsGuard', () => {
     count: jest.fn().mockResolvedValue(0),
     update: jest.fn().mockResolvedValue({}),
     softDelete: jest.fn().mockResolvedValue({}),
+    increment: jest.fn().mockResolvedValue({}),
     restore: jest.fn().mockResolvedValue({}),
     findOne: jest.fn(),
     createQueryBuilder: jest.fn(() => ({
@@ -72,8 +74,8 @@ describe('AdminService & PermissionsGuard', () => {
 
   const superActor: AuthenticatedUser = {
     id: 1,
-    nomeCompleto: SUPER_ADMIN_SEED.nomeCompleto,
-    email: SUPER_ADMIN_SEED.email,
+    nomeCompleto: 'Super Admin Teste',
+    email: 'admin@example.com',
     role: Role.SUPER_ADMIN,
     adminNivel: AdminLevel.SUPER_ADMIN,
     permissoes: [...ALL_ADMIN_PERMISSIONS],
@@ -103,21 +105,16 @@ describe('AdminService & PermissionsGuard', () => {
         { provide: getRepositoryToken(Pedido), useValue: emptyRepo() },
         { provide: getRepositoryToken(TipoLixo), useValue: mockTipoLixoRepo },
         { provide: DataSource, useValue: mockDataSource },
+        { provide: ColetasGateway, useValue: { disconnectUser: jest.fn() } },
       ],
     }).compile();
 
     service = module.get<AdminService>(AdminService);
   });
 
-  it('deve semear o Super Administrador quando não existir no banco', async () => {
-    mockAdminRepo.findOne.mockResolvedValue(null);
-
-    const seeded = await service.ensureSuperAdminSeeded();
-
-    expect(mockAdminRepo.save).toHaveBeenCalled();
-    expect(seeded.email).toBe('otavvioo11@gmail.com');
-    expect(seeded.nivel).toBe(AdminLevel.SUPER_ADMIN);
-    expect(seeded.permissoes).toEqual(ALL_ADMIN_PERMISSIONS);
+  it('nao deve auto-semear Super Administrador no boot', () => {
+    expect((service as unknown as Record<string, unknown>).onModuleInit).toBeUndefined();
+    expect((service as unknown as Record<string, unknown>).ensureSuperAdminSeeded).toBeUndefined();
   });
 
   it('deve bloquear criação ou promoção para super_admin', async () => {
@@ -137,7 +134,7 @@ describe('AdminService & PermissionsGuard', () => {
   it('deve bloquear edição e remoção do Super Administrador', async () => {
     mockAdminRepo.findOne.mockResolvedValue({
       id: 1,
-      email: SUPER_ADMIN_SEED.email,
+      email: 'admin@example.com',
       nivel: AdminLevel.SUPER_ADMIN,
       permissoes: ALL_ADMIN_PERMISSIONS,
       ativo: true,

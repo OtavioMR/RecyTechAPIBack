@@ -5,6 +5,8 @@ import { Catador } from '../../catador/entity/catador.entity';
  * Dados de contato do Catador (relação 1:1 com `Catador`, sem campo `cpf`).
  */
 @Entity('dados_catador')
+// REC-16: índice único funcional em LOWER(email) criado por migration (o TypeORM não modela expressões).
+@Index('UQ_dados_catador_email_lower_active', { synchronize: false })
 @Index('UQ_dados_catador_email_active', ['email'], {
   unique: true,
   where: '"deleted_at" IS NULL',

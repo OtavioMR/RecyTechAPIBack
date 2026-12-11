@@ -96,6 +96,12 @@ describe('Concorrência no Aceite de Pedido — Lock Pessimista (E2E)', () => {
         .send({ placa: `CON000${i}`, modelo: 'Fiorino', porte: 'medio' })
         .expect(201);
 
+      await request(server)
+        .patch('/catadores/me/localizacao')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ latitude: -22.9, longitude: -47.06 })
+        .expect(200);
+
       catadores.push({ id: catadorId, token });
     }
 

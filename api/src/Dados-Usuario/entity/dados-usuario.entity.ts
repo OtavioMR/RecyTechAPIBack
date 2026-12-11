@@ -5,6 +5,8 @@ import { Usuario } from '../../Usuario/entity/usuario.entity';
  * Dados de contato do Morador (sem CPF, conforme diretriz de privacidade/LGPD do produto).
  */
 @Entity('dados_usuario')
+// REC-16: índice único funcional em LOWER(email) criado por migration (o TypeORM não modela expressões).
+@Index('UQ_dados_usuario_email_lower_active', { synchronize: false })
 @Index('UQ_dados_usuario_email_active', ['emailUsuario'], {
   unique: true,
   where: '"deleted_at" IS NULL',

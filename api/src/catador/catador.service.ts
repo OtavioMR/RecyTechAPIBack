@@ -1,11 +1,15 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { DataSource, In, IsNull, Repository } from 'typeorm';
+import { DataSource, ILike, In, IsNull, Repository } from 'typeorm';
+import { Role } from '../auth/enums/role.enum';
+import { escaparLike } from '../common/util/like.util';
+import { assertSenhaAtual } from '../auth/senha-atual.util';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { Pedido } from '../pedido/entity/pedido.entity';
 import { RecusaPedido } from '../pedido/entity/recusa-pedido.entity';
 import { StatusPedido } from '../pedido/enums/status-pedido.enum';
+import { ColetasGateway } from '../realtime/coletas.gateway';
 import { VeiculoCatador } from '../veiculo-catador/entity/veiculo.entity';
 import { CreateCatadorDto } from './dto/create-catador.dto';
 import { UpdateCatadorDto } from './dto/update-catador.dto';
@@ -26,16 +30,16 @@ export class CatadorService {
     @InjectRepository(DadosCatador)
     private readonly dadosCatadorRepository: Repository<DadosCatador>,
     private readonly dataSource: DataSource,
+    private readonly coletasGateway: ColetasGateway,
   ) {}
 
   /**
    * Cadastra um novo Catador e seu registro `DadosCatador` (1:1) em uma única transação.
    */
   async create(dto: CreateCatadorDto) {
-    const emailExistente = await this.dadosCatadorRepository.findOne({
-      where: { email: dto.email },
-    });
-    if (emailExistente) {
+    // REC-16: e-mail sempre normalizado; comparação case-insensitive.
+    const email = dto.email.trim().toLowerCase();
+    if (await this.emailEmUso(email)) {
       throw new ConflictException('Este e-mail já está cadastrado.');
     }
 
@@ -49,7 +53,7 @@ export class CatadorService {
       const catadorSalvo = await manager.save(Catador, novoCatador);
 
       const novosDados = manager.create(DadosCatador, {
-        email: dto.email,
+        email,
         catador: catadorSalvo,
       });
       const dadosSalvos = await manager.save(DadosCatador, novosDados);
@@ -90,6 +94,13 @@ export class CatadorService {
   }
 
   /**
+   * Invalida todos os tokens emitidos para o catador (logout) — REC-08.
+   */
+  async bumpTokenVersion(id: number): Promise<void> {
+    await this.catadorRepository.increment({ id }, 'tokenVersion', 1);
+  }
+
+  /**
    * Busca os dados do catador pelo e-mail selecionando explicitamente `catador.senha`
    * apenas para validação no fluxo de login.
    */
@@ -98,8 +109,17 @@ export class CatadorService {
       .createQueryBuilder('dados')
       .innerJoinAndSelect('dados.catador', 'catador')
       .addSelect('catador.senha')
-      .where('dados.email = :email', { email })
+      .where('LOWER(dados.email) = :email', { email: email.trim().toLowerCase() })
       .getOne();
+  }
+
+  /** Existe catador ativo com este e-mail (comparação case-insensitive)? Opcionalmente ignora um registro. */
+  private async emailEmUso(email: string, ignorarDadosId?: number): Promise<boolean> {
+    // ILIKE sem curingas (escapados) == igualdade case-insensitive.
+    const existente = await this.dadosCatadorRepository.findOne({
+      where: { email: ILike(escaparLike(email.trim())) },
+    });
+    return !!existente && existente.id !== ignorarDadosId;
   }
 
   /**
@@ -115,6 +135,19 @@ export class CatadorService {
       throw new NotFoundException('Catador não encontrado.');
     }
 
+    // REC-09: trocar senha ou e-mail exige a senha atual do titular.
+    const novoEmail = dto.email?.trim().toLowerCase();
+    const emailMudou = !!novoEmail && novoEmail !== catador.dadosCatador?.email?.trim().toLowerCase();
+    const credenciaisMudaram = !!dto.senha || emailMudou;
+    if (credenciaisMudaram) {
+      const { senha: senhaHash } = await this.catadorRepository
+        .createQueryBuilder('c')
+        .addSelect('c.senha')
+        .where('c.id = :id', { id })
+        .getOneOrFail();
+      await assertSenhaAtual(senhaHash, dto.senhaAtual);
+    }
+
     if (dto.nomeCompleto) {
       catador.nomeCompleto = dto.nomeCompleto;
     }
@@ -127,14 +160,11 @@ export class CatadorService {
       catador.senha = await bcrypt.hash(dto.senha, SALT_ROUNDS);
     }
 
-    if (dto.email && catador.dadosCatador && dto.email !== catador.dadosCatador.email) {
-      const emailExistente = await this.dadosCatadorRepository.findOne({
-        where: { email: dto.email },
-      });
-      if (emailExistente && emailExistente.id !== catador.dadosCatador.id) {
+    if (novoEmail && catador.dadosCatador && emailMudou) {
+      if (await this.emailEmUso(novoEmail, catador.dadosCatador.id)) {
         throw new ConflictException('Este e-mail já está em uso.');
       }
-      catador.dadosCatador.email = dto.email;
+      catador.dadosCatador.email = novoEmail;
     }
 
     await this.dataSource.transaction(async (manager) => {
@@ -142,7 +172,14 @@ export class CatadorService {
       if (dto.email && catador.dadosCatador) {
         await manager.save(DadosCatador, catador.dadosCatador);
       }
+      if (credenciaisMudaram) {
+        await manager.increment(Catador, { id }, 'tokenVersion', 1);
+      }
     });
+
+    if (credenciaisMudaram) {
+      this.coletasGateway.disconnectUser(Role.CATADOR, id);
+    }
 
     return this.findOne(id);
   }
@@ -163,6 +200,9 @@ export class CatadorService {
     if (!result.affected) {
       throw new NotFoundException('Catador não encontrado.');
     }
+
+    // REC-20: o despacho usa a posição em memória; sem isso o REST deixava a posição antiga valendo.
+    this.coletasGateway.syncCatadorLocationInMemory(id, dto.latitude, dto.longitude, fonte);
 
     return {
       latitude: dto.latitude,
@@ -212,7 +252,10 @@ export class CatadorService {
       await manager.softDelete(DadosCatador, { catador: { id }, deletedAt: IsNull() });
       await manager.softDelete(VeiculoCatador, { catador: { id }, deletedAt: IsNull() });
       await manager.softDelete(RecusaPedido, { catador: { id }, deletedAt: IsNull() });
+      await manager.increment(Catador, { id }, 'tokenVersion', 1);
       await manager.softDelete(Catador, id);
     });
+
+    this.coletasGateway.disconnectUser(Role.CATADOR, id);
   }
 }

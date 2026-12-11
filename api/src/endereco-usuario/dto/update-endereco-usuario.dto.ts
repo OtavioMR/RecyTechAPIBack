@@ -9,6 +9,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
 } from 'class-validator';
 
 /**
@@ -16,13 +17,13 @@ import {
  */
 export class UpdateEnderecoUsuarioDto {
   @ApiPropertyOptional({ example: 'Avenida Paulista' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @MaxLength(150)
   logradouro?: string;
 
   @ApiPropertyOptional({ example: '1000' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @MaxLength(20)
   numero?: string;
@@ -34,25 +35,25 @@ export class UpdateEnderecoUsuarioDto {
   complemento?: string;
 
   @ApiPropertyOptional({ example: 'Bela Vista' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @MaxLength(100)
   bairro?: string;
 
   @ApiPropertyOptional({ example: 'São Paulo' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @MaxLength(100)
   cidade?: string;
 
   @ApiPropertyOptional({ example: 'SP' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @Length(2, 2, { message: 'O estado deve ter exatamente 2 caracteres (UF).' })
   estado?: string;
 
   @ApiPropertyOptional({ example: '01310-100' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @Matches(/^\d{5}-?\d{3}$/, { message: 'CEP inválido. Use o formato 00000-000 ou 00000000.' })
   cep?: string;
@@ -64,7 +65,7 @@ export class UpdateEnderecoUsuarioDto {
   apelido?: string;
 
   @ApiPropertyOptional({ example: true })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsBoolean()
   favorito?: boolean;
 

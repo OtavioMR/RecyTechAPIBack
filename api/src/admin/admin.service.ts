@@ -4,13 +4,21 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
-  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { DataSource, In, IsNull, Repository } from 'typeorm';
+import { DataSource, ILike, In, IsNull, Repository } from 'typeorm';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { Role } from '../auth/enums/role.enum';
+import { assertSenhaAtual } from '../auth/senha-atual.util';
+import { type Paginacao, type Paginado, resolverPaginacao } from '../common/dto/paginacao-query.dto';
+import { escaparLike, termoLikeContem } from '../common/util/like.util';
+import { ColetasGateway } from '../realtime/coletas.gateway';
+import { DespachoService } from '../realtime/despacho.service';
+import { getDispatchConfig } from '../realtime/geo.util';
+import { removerAvatarDoPedido } from '../pedido/pedido-privacy.util';
+import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { Catador } from '../catador/entity/catador.entity';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { DadosUsuario } from '../Dados-Usuario/entity/dados-usuario.entity';
@@ -38,21 +46,20 @@ import {
 } from './enums/admin-level.enum';
 import {
   AdminPermission,
-  ALL_ADMIN_PERMISSIONS,
   DEFAULT_PERMISSIONS_BY_LEVEL,
   PERMISSION_CATALOG,
 } from './enums/admin-permission.enum';
 
 const SALT_ROUNDS = 12;
 
-export const SUPER_ADMIN_SEED = {
-  nomeCompleto: 'Otávio Monteiro Rodrigues',
-  email: 'otavvioo11@gmail.com',
-  senhaPlana: 'senha123',
-};
+/** Opções das listagens administrativas (REC-18). */
+export interface ListagemAdminOpcoes extends Paginacao {
+  busca?: string;
+  incluirRemovidos?: boolean;
+}
 
 @Injectable()
-export class AdminService implements OnModuleInit {
+export class AdminService {
   constructor(
     @InjectRepository(Administrador)
     private readonly adminRepository: Repository<Administrador>,
@@ -73,52 +80,10 @@ export class AdminService implements OnModuleInit {
     @InjectRepository(TipoLixo)
     private readonly tipoLixoRepository: Repository<TipoLixo>,
     private readonly dataSource: DataSource,
+    private readonly coletasGateway: ColetasGateway,
+    @Optional()
+    private readonly despachoService?: DespachoService,
   ) {}
-
-  async onModuleInit(): Promise<void> {
-    await this.ensureSuperAdminSeeded();
-  }
-
-  /**
-   * Garante de forma idempotente que o Super Administrador (Owner) exista no banco.
-   * Nunca há rota pública para cadastrar um Super Administrador.
-   */
-  async ensureSuperAdminSeeded(): Promise<Administrador> {
-    const emailNormalizado = SUPER_ADMIN_SEED.email.trim().toLowerCase();
-    const existente = await this.adminRepository.findOne({
-      where: { email: emailNormalizado },
-      withDeleted: true,
-    });
-
-    if (existente) {
-      if (
-        existente.deletedAt !== null ||
-        existente.nivel !== AdminLevel.SUPER_ADMIN ||
-        !existente.ativo ||
-        existente.permissoes.length !== ALL_ADMIN_PERMISSIONS.length
-      ) {
-        existente.deletedAt = null;
-        existente.nivel = AdminLevel.SUPER_ADMIN;
-        existente.permissoes = [...ALL_ADMIN_PERMISSIONS];
-        existente.ativo = true;
-        return this.adminRepository.save(existente);
-      }
-      return existente;
-    }
-
-    const senhaHash = await bcrypt.hash(SUPER_ADMIN_SEED.senhaPlana, SALT_ROUNDS);
-    const superAdmin = this.adminRepository.create({
-      nomeCompleto: SUPER_ADMIN_SEED.nomeCompleto,
-      email: emailNormalizado,
-      senha: senhaHash,
-      nivel: AdminLevel.SUPER_ADMIN,
-      permissoes: [...ALL_ADMIN_PERMISSIONS],
-      ativo: true,
-      criadoPorId: null,
-    });
-
-    return this.adminRepository.save(superAdmin);
-  }
 
   async findByEmailWithPassword(email: string): Promise<Administrador | null> {
     const emailNormalizado = email.trim().toLowerCase();
@@ -131,6 +96,13 @@ export class AdminService implements OnModuleInit {
 
   async findByIdOrNull(id: number): Promise<Administrador | null> {
     return this.adminRepository.findOne({ where: { id } });
+  }
+
+  /**
+   * Invalida todos os tokens emitidos para o administrador (logout) — REC-08.
+   */
+  async bumpTokenVersion(id: number): Promise<void> {
+    await this.adminRepository.increment({ id }, 'tokenVersion', 1);
   }
 
   async getMe(id: number): Promise<Administrador> {
@@ -147,7 +119,15 @@ export class AdminService implements OnModuleInit {
       admin.nomeCompleto = dto.nomeCompleto.trim();
     }
     if (dto.senha) {
+      // REC-09: trocar a senha exige a senha atual do titular.
+      const { senha: senhaHash } = await this.adminRepository
+        .createQueryBuilder('admin')
+        .addSelect('admin.senha')
+        .where('admin.id = :id', { id })
+        .getOneOrFail();
+      await assertSenhaAtual(senhaHash, dto.senhaAtual);
       admin.senha = await bcrypt.hash(dto.senha, SALT_ROUNDS);
+      admin.tokenVersion = (admin.tokenVersion ?? 0) + 1;
     }
     return this.adminRepository.save(admin);
   }
@@ -243,7 +223,11 @@ export class AdminService implements OnModuleInit {
     };
   }
 
-  async listUsuarios(busca?: string, incluirRemovidos = false): Promise<Usuario[]> {
+  async listUsuarios(
+    opts: ListagemAdminOpcoes = {},
+  ): Promise<Paginado<Usuario>> {
+    const { busca, incluirRemovidos = false } = opts;
+    const { skip, take } = resolverPaginacao(opts);
     const qb = this.usuarioRepository
       .createQueryBuilder('usuario')
       .leftJoinAndSelect('usuario.dadosUsuario', 'dadosUsuario')
@@ -255,14 +239,16 @@ export class AdminService implements OnModuleInit {
     }
 
     if (busca && busca.trim()) {
-      const term = `%${busca.trim().toLowerCase()}%`;
+      // REC-18: curingas do LIKE escapados (a busca é sempre literal).
+      const term = termoLikeContem(busca);
       qb.andWhere(
-        '(LOWER(usuario.nomeCompleto) LIKE :term OR LOWER(dadosUsuario.emailUsuario) LIKE :term)',
+        "(LOWER(usuario.nomeCompleto) LIKE :term ESCAPE '\\' OR LOWER(dadosUsuario.emailUsuario) LIKE :term ESCAPE '\\')",
         { term },
       );
     }
 
-    return qb.getMany();
+    const [itens, total] = await qb.skip(skip).take(take).getManyAndCount();
+    return { itens, total };
   }
 
   async getUsuario(id: number, incluirRemovidos = false): Promise<Usuario> {
@@ -317,19 +303,22 @@ export class AdminService implements OnModuleInit {
       usuario.nomeCompleto = dto.nomeCompleto.trim();
     }
 
+    let emailAlterado = false;
     await this.dataSource.transaction(async (manager) => {
       await manager.save(Usuario, usuario);
 
       if (usuario.dadosUsuario) {
-        if (dto.email && dto.email !== usuario.dadosUsuario.emailUsuario) {
+        if (dto.email && dto.email.trim().toLowerCase() !== usuario.dadosUsuario.emailUsuario?.toLowerCase()) {
           const emailNorm = dto.email.trim().toLowerCase();
           const dupEmail = await this.dadosUsuarioRepository.findOne({
-            where: { emailUsuario: emailNorm },
+            where: { emailUsuario: ILike(escaparLike(emailNorm)) },
           });
           if (dupEmail && dupEmail.id !== usuario.dadosUsuario.id) {
             throw new ConflictException('E-mail já está em uso por outro morador.');
           }
           usuario.dadosUsuario.emailUsuario = emailNorm;
+          emailAlterado = true;
+          await manager.increment(Usuario, { id }, 'tokenVersion', 1);
         }
         if (dto.telefone !== undefined) {
           usuario.dadosUsuario.telefone = dto.telefone;
@@ -337,6 +326,10 @@ export class AdminService implements OnModuleInit {
         await manager.save(DadosUsuario, usuario.dadosUsuario);
       }
     });
+
+    if (emailAlterado) {
+      this.coletasGateway.disconnectUser(Role.USUARIO, id);
+    }
 
     return this.getUsuario(id);
   }
@@ -377,8 +370,11 @@ export class AdminService implements OnModuleInit {
 
       await manager.softDelete(DadosUsuario, { usuario: { id }, deletedAt: IsNull() });
       await manager.softDelete(EnderecoUsuario, { usuario: { id }, deletedAt: IsNull() });
+      await manager.increment(Usuario, { id }, 'tokenVersion', 1);
       await manager.softDelete(Usuario, id);
     });
+
+    this.coletasGateway.disconnectUser(Role.USUARIO, id);
   }
 
   async restaurarUsuario(id: number): Promise<Usuario> {
@@ -424,18 +420,39 @@ export class AdminService implements OnModuleInit {
     return this.getUsuario(id);
   }
 
-  async listEnderecos(incluirRemovidos = false): Promise<EnderecoUsuario[]> {
-    return this.enderecoRepository.find({
+  async listEnderecos(opts: ListagemAdminOpcoes = {}): Promise<Paginado<EnderecoUsuario>> {
+    const { skip, take } = resolverPaginacao(opts);
+    const [itens, total] = await this.enderecoRepository.findAndCount({
       relations: ['usuario'],
       order: { id: 'DESC' },
-      withDeleted: incluirRemovidos,
+      withDeleted: opts.incluirRemovidos ?? false,
+      skip,
+      take,
     });
+    return { itens, total };
   }
 
   async removeEndereco(id: number): Promise<void> {
     const endereco = await this.enderecoRepository.findOne({ where: { id } });
     if (!endereco) {
       throw new NotFoundException('Endereço não encontrado.');
+    }
+    // REC-23: mesmo regra do morador — endereço de pedido em andamento não pode ser removido.
+    const emUso = await this.pedidoRepository.count({
+      where: {
+        endereco: { id },
+        status: In([
+          StatusPedido.PENDENTE,
+          StatusPedido.ACEITO,
+          StatusPedido.A_CAMINHO,
+          StatusPedido.EM_COLETA,
+        ]),
+      },
+    });
+    if (emUso > 0) {
+      throw new ConflictException(
+        'Este endereço está vinculado a um pedido de coleta em andamento e não pode ser removido.',
+      );
     }
     await this.enderecoRepository.softRemove(endereco);
   }
@@ -467,7 +484,9 @@ export class AdminService implements OnModuleInit {
     return restaurado;
   }
 
-  async listCatadores(busca?: string, incluirRemovidos = false): Promise<Catador[]> {
+  async listCatadores(opts: ListagemAdminOpcoes = {}): Promise<Paginado<Catador>> {
+    const { busca, incluirRemovidos = false } = opts;
+    const { skip, take } = resolverPaginacao(opts);
     const qb = this.catadorRepository
       .createQueryBuilder('catador')
       .leftJoinAndSelect('catador.dadosCatador', 'dadosCatador')
@@ -479,14 +498,15 @@ export class AdminService implements OnModuleInit {
     }
 
     if (busca && busca.trim()) {
-      const term = `%${busca.trim().toLowerCase()}%`;
+      const term = termoLikeContem(busca);
       qb.andWhere(
-        '(LOWER(catador.nomeCompleto) LIKE :term OR LOWER(dadosCatador.email) LIKE :term)',
+        "(LOWER(catador.nomeCompleto) LIKE :term ESCAPE '\\' OR LOWER(dadosCatador.email) LIKE :term ESCAPE '\\')",
         { term },
       );
     }
 
-    return qb.getMany();
+    const [itens, total] = await qb.skip(skip).take(take).getManyAndCount();
+    return { itens, total };
   }
 
   async getCatador(id: number, incluirRemovidos = false): Promise<Catador> {
@@ -535,19 +555,22 @@ export class AdminService implements OnModuleInit {
       catador.nomeCompleto = dto.nomeCompleto.trim();
     }
 
+    let emailAlterado = false;
     await this.dataSource.transaction(async (manager) => {
       await manager.save(Catador, catador);
 
       if (catador.dadosCatador) {
-        if (dto.email && dto.email !== catador.dadosCatador.email) {
+        if (dto.email && dto.email.trim().toLowerCase() !== catador.dadosCatador.email?.toLowerCase()) {
           const emailNorm = dto.email.trim().toLowerCase();
           const dupEmail = await this.dadosCatadorRepository.findOne({
-            where: { email: emailNorm },
+            where: { email: ILike(escaparLike(emailNorm)) },
           });
           if (dupEmail && dupEmail.id !== catador.dadosCatador.id) {
             throw new ConflictException('E-mail já está em uso por outro catador.');
           }
           catador.dadosCatador.email = emailNorm;
+          emailAlterado = true;
+          await manager.increment(Catador, { id }, 'tokenVersion', 1);
         }
         if (dto.telefone !== undefined) {
           catador.dadosCatador.telefone = dto.telefone;
@@ -555,6 +578,10 @@ export class AdminService implements OnModuleInit {
         await manager.save(DadosCatador, catador.dadosCatador);
       }
     });
+
+    if (emailAlterado) {
+      this.coletasGateway.disconnectUser(Role.CATADOR, id);
+    }
 
     return this.getCatador(id);
   }
@@ -594,8 +621,11 @@ export class AdminService implements OnModuleInit {
       await manager.softDelete(DadosCatador, { catador: { id }, deletedAt: IsNull() });
       await manager.softDelete(VeiculoCatador, { catador: { id }, deletedAt: IsNull() });
       await manager.softDelete(RecusaPedido, { catador: { id }, deletedAt: IsNull() });
+      await manager.increment(Catador, { id }, 'tokenVersion', 1);
       await manager.softDelete(Catador, id);
     });
+
+    this.coletasGateway.disconnectUser(Role.CATADOR, id);
   }
 
   async restaurarCatador(id: number): Promise<Catador> {
@@ -644,12 +674,16 @@ export class AdminService implements OnModuleInit {
     return this.getCatador(id);
   }
 
-  async listVeiculos(incluirRemovidos = false): Promise<VeiculoCatador[]> {
-    return this.veiculoRepository.find({
+  async listVeiculos(opts: ListagemAdminOpcoes = {}): Promise<Paginado<VeiculoCatador>> {
+    const { skip, take } = resolverPaginacao(opts);
+    const [itens, total] = await this.veiculoRepository.findAndCount({
       relations: ['catador'],
       order: { id: 'DESC' },
-      withDeleted: incluirRemovidos,
+      withDeleted: opts.incluirRemovidos ?? false,
+      skip,
+      take,
     });
+    return { itens, total };
   }
 
   async removeVeiculo(id: number): Promise<void> {
@@ -696,7 +730,12 @@ export class AdminService implements OnModuleInit {
     return restaurado;
   }
 
-  async listPedidos(status?: StatusPedido, incluirRemovidos = false): Promise<Pedido[]> {
+  async listPedidos(
+    status?: StatusPedido,
+    incluirRemovidos = false,
+    paginacao: Paginacao = {},
+  ): Promise<Paginado<Pedido>> {
+    const { skip, take } = resolverPaginacao(paginacao);
     const qb = this.pedidoRepository
       .createQueryBuilder('pedido')
       .withDeleted()
@@ -707,7 +746,8 @@ export class AdminService implements OnModuleInit {
       .leftJoinAndSelect('pedido.endereco', 'endereco')
       .leftJoinAndSelect('pedido.itens', 'itens')
       .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo')
-      .orderBy('pedido.criadoEm', 'DESC');
+      .orderBy('pedido.criadoEm', 'DESC')
+      .addOrderBy('pedido.id', 'DESC');
 
     if (!incluirRemovidos) {
       qb.andWhere('pedido.deletedAt IS NULL');
@@ -717,10 +757,15 @@ export class AdminService implements OnModuleInit {
       qb.andWhere('pedido.status = :status', { status });
     }
 
-    return qb.getMany();
+    const [pedidos, total] = await qb.skip(skip).take(take).getManyAndCount();
+    return { itens: pedidos.map((p) => removerAvatarDoPedido(p)), total };
   }
 
   async getPedido(id: number, incluirRemovidos = false): Promise<Pedido> {
+    return removerAvatarDoPedido(await this.carregarPedido(id, incluirRemovidos));
+  }
+
+  private async carregarPedido(id: number, incluirRemovidos = false): Promise<Pedido> {
     const pedido = await this.pedidoRepository.findOne({
       where: incluirRemovidos ? { id } : { id, deletedAt: IsNull() },
       relations: [
@@ -769,6 +814,8 @@ export class AdminService implements OnModuleInit {
       await manager.softDelete(RecusaPedido, { pedido: { id }, deletedAt: IsNull() });
       await manager.softDelete(Pedido, id);
     });
+
+    this.despachoService?.limparEstadoPedido(id);
   }
 
   async restaurarPedido(id: number): Promise<Pedido> {
@@ -793,35 +840,112 @@ export class AdminService implements OnModuleInit {
   }
 
   async updatePedidoStatus(id: number, dto: AdminUpdatePedidoStatusDto): Promise<Pedido> {
-    const pedido = await this.getPedido(id);
-    const agora = new Date();
+    const pedido = await this.carregarPedido(id);
+    const statusAtual = pedido.status;
+    const novoStatus = dto.status;
+    const catadorAnteriorId = pedido.catador?.id ?? null;
 
-    pedido.status = dto.status;
+    // REC-11: transições válidas para a administração. Estados terminais não reabrem e
+    // estados que dependem de catador (aceito/a_caminho/em_coleta/concluido) exigem um vinculado.
+    const ATIVOS = [StatusPedido.ACEITO, StatusPedido.A_CAMINHO, StatusPedido.EM_COLETA];
+    const permitidas: Record<StatusPedido, StatusPedido[]> = {
+      [StatusPedido.PENDENTE]: [StatusPedido.CANCELADO],
+      [StatusPedido.ACEITO]: [
+        StatusPedido.A_CAMINHO,
+        StatusPedido.EM_COLETA,
+        StatusPedido.CONCLUIDO,
+        StatusPedido.PENDENTE,
+        StatusPedido.CANCELADO,
+      ],
+      [StatusPedido.A_CAMINHO]: [
+        StatusPedido.ACEITO,
+        StatusPedido.EM_COLETA,
+        StatusPedido.CONCLUIDO,
+        StatusPedido.PENDENTE,
+        StatusPedido.CANCELADO,
+      ],
+      [StatusPedido.EM_COLETA]: [
+        StatusPedido.ACEITO,
+        StatusPedido.A_CAMINHO,
+        StatusPedido.CONCLUIDO,
+        StatusPedido.PENDENTE,
+        StatusPedido.CANCELADO,
+      ],
+      [StatusPedido.CONCLUIDO]: [],
+      [StatusPedido.CANCELADO]: [],
+    };
 
-    if (dto.status === StatusPedido.PENDENTE) {
-      pedido.catador = null;
-      pedido.aceitoEm = null;
-      pedido.concluidoEm = null;
-      pedido.canceladoEm = null;
-      pedido.motivoCancelamento = null;
-    } else if (dto.status === StatusPedido.ACEITO && !pedido.aceitoEm) {
-      pedido.aceitoEm = agora;
-    } else if (dto.status === StatusPedido.CONCLUIDO) {
-      pedido.concluidoEm = agora;
-    } else if (dto.status === StatusPedido.CANCELADO) {
-      pedido.canceladoEm = agora;
-      pedido.motivoCancelamento = dto.motivoCancelamento?.trim() || 'Cancelado pela administração';
+    if (!permitidas[statusAtual].includes(novoStatus)) {
+      throw new BadRequestException(
+        `Transição de status inválida: "${statusAtual}" -> "${novoStatus}".`,
+      );
+    }
+    if (
+      (ATIVOS.includes(novoStatus) || novoStatus === StatusPedido.CONCLUIDO) &&
+      !pedido.catador
+    ) {
+      throw new BadRequestException(
+        `Não é possível definir o status "${novoStatus}" em um pedido sem catador vinculado.`,
+      );
     }
 
-    await this.pedidoRepository.save(pedido);
+    const agora = new Date();
+    const campos: QueryDeepPartialEntity<Pedido> = { status: novoStatus };
+    if (novoStatus === StatusPedido.PENDENTE) {
+      campos.catador = null;
+      campos.aceitoEm = null;
+      campos.concluidoEm = null;
+      campos.canceladoEm = null;
+      campos.motivoCancelamento = null;
+      campos.raioAtualKm = getDispatchConfig().wave1Km;
+      campos.ultimaExpansaoEm = null;
+    } else if (novoStatus === StatusPedido.ACEITO && !pedido.aceitoEm) {
+      campos.aceitoEm = agora;
+    } else if (novoStatus === StatusPedido.CONCLUIDO) {
+      campos.concluidoEm = agora;
+    } else if (novoStatus === StatusPedido.CANCELADO) {
+      campos.canceladoEm = agora;
+      campos.motivoCancelamento = dto.motivoCancelamento?.trim() || 'Cancelado pela administração';
+    }
+
+    // UPDATE condicional: evita sobrescrever uma transição concorrente (catador/morador).
+    const resultado = await this.pedidoRepository
+      .createQueryBuilder()
+      .update(Pedido)
+      .set(campos)
+      .where('id = :id', { id })
+      .andWhere('status = :statusAtual', { statusAtual })
+      .andWhere('deleted_at IS NULL')
+      .execute();
+
+    if (resultado.affected !== 1) {
+      throw new ConflictException(
+        'O estado desta coleta mudou durante a operação. Atualize e tente novamente.',
+      );
+    }
+
+    // Payload de eventos: pedido enxuto (sem dadosUsuario/dadosCatador), como nos fluxos normais.
+    const paraEventos = await this.pedidoRepository.findOne({
+      where: { id },
+      relations: ['itens', 'itens.tipoLixo'],
+    });
+    if (paraEventos) {
+      void this.despachoService
+        ?.notificarAlteracaoAdministrativa(paraEventos, catadorAnteriorId)
+        .catch(() => undefined);
+    }
     return this.getPedido(id);
   }
 
-  async listTiposLixo(incluirRemovidos = false): Promise<TipoLixo[]> {
-    return this.tipoLixoRepository.find({
+  async listTiposLixo(opts: ListagemAdminOpcoes = {}): Promise<Paginado<TipoLixo>> {
+    const { skip, take } = resolverPaginacao(opts);
+    const [itens, total] = await this.tipoLixoRepository.findAndCount({
       order: { id: 'ASC' },
-      withDeleted: incluirRemovidos,
+      withDeleted: opts.incluirRemovidos ?? false,
+      skip,
+      take,
     });
+    return { itens, total };
   }
 
   async createTipoLixo(dto: CreateTipoLixoDto): Promise<TipoLixo> {
@@ -916,11 +1040,15 @@ export class AdminService implements OnModuleInit {
     return restaurado;
   }
 
-  async listAdmins(incluirRemovidos = false): Promise<Administrador[]> {
-    return this.adminRepository.find({
+  async listAdmins(opts: ListagemAdminOpcoes = {}): Promise<Paginado<Administrador>> {
+    const { skip, take } = resolverPaginacao(opts);
+    const [itens, total] = await this.adminRepository.findAndCount({
       order: { id: 'ASC' },
-      withDeleted: incluirRemovidos,
+      withDeleted: opts.incluirRemovidos ?? false,
+      skip,
+      take,
     });
+    return { itens, total };
   }
 
   async createAdmin(dto: CreateAdminDto, actor: AuthenticatedUser): Promise<Administrador> {
@@ -1003,8 +1131,13 @@ export class AdminService implements OnModuleInit {
       target.nivel = dto.nivel;
     }
 
+    let revogarSessoes = false;
+
     if (dto.email) {
       const emailNorm = dto.email.trim().toLowerCase();
+      if (emailNorm !== target.email) {
+        revogarSessoes = true;
+      }
       const dup = await this.adminRepository
         .createQueryBuilder('admin')
         .where('LOWER(admin.email) = :email', { email: emailNorm })
@@ -1021,6 +1154,7 @@ export class AdminService implements OnModuleInit {
 
     if (dto.senha) {
       target.senha = await bcrypt.hash(dto.senha, SALT_ROUNDS);
+      revogarSessoes = true;
     }
 
     if (dto.permissoes !== undefined) {
@@ -1028,7 +1162,14 @@ export class AdminService implements OnModuleInit {
     }
 
     if (dto.ativo !== undefined) {
+      if (dto.ativo === false && target.ativo) {
+        revogarSessoes = true;
+      }
       target.ativo = dto.ativo;
+    }
+
+    if (revogarSessoes) {
+      target.tokenVersion = (target.tokenVersion ?? 0) + 1;
     }
 
     return this.adminRepository.save(target);
@@ -1056,6 +1197,7 @@ export class AdminService implements OnModuleInit {
     }
 
     await this.dataSource.transaction(async (manager) => {
+      await manager.increment(Administrador, { id }, 'tokenVersion', 1);
       await manager.update(Administrador, id, { ativo: false });
       await manager.softDelete(Administrador, id);
     });

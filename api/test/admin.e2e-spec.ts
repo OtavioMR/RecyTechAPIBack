@@ -1,10 +1,9 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { AdminService } from '../src/admin/admin.service';
 import { AdminLevel } from '../src/admin/enums/admin-level.enum';
 import { AdminPermission } from '../src/admin/enums/admin-permission.enum';
-import { createE2EApp, limparBancoE2E } from './helpers/e2e-app.helper';
+import { criarSuperAdminE2E, createE2EApp, limparBancoE2E } from './helpers/e2e-app.helper';
 
 describe('Administração, Hierarquia e Permissões (E2E)', () => {
   let app: INestApplication;
@@ -17,7 +16,7 @@ describe('Administração, Hierarquia e Permissões (E2E)', () => {
     dataSource = setup.dataSource;
     await limparBancoE2E(dataSource);
     await dataSource.query('TRUNCATE TABLE administradores RESTART IDENTITY CASCADE;');
-    await app.get(AdminService).ensureSuperAdminSeeded();
+    await criarSuperAdminE2E(dataSource, 'super.e2e@example.com', 'SenhaE2E#Teste123');
   }, 30_000);
 
   afterAll(async () => {
@@ -30,7 +29,7 @@ describe('Administração, Hierarquia e Permissões (E2E)', () => {
     // 1. Login do Super Admin semeado no banco
     const loginSuper = await request(server)
       .post('/auth/login/admin')
-      .send({ email: 'otavvioo11@gmail.com', senha: 'senha123' })
+      .send({ email: 'super.e2e@example.com', senha: 'SenhaE2E#Teste123' })
       .expect(200);
 
     superToken = loginSuper.body.access_token;

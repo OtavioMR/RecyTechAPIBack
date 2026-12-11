@@ -1,5 +1,13 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { NormalizarEmail } from '../../common/transformers/normalizar-email.transform';
+import {
+  IsEmail,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
 
 /**
  * Dados de contato editáveis pelo Catador autenticado (telefone obrigatório para aceitar coletas).
@@ -12,8 +20,16 @@ export class UpdateDadosCatadorDto {
   @MaxLength(20)
   telefone?: string;
 
-  @ApiPropertyOptional({ example: 'carlos.contato@recytech.com', description: 'Novo e-mail de contato' })
+  @ApiPropertyOptional({ description: 'Senha atual (obrigatória ao alterar senha ou e-mail)' })
   @IsOptional()
+  @IsString()
+  @MaxLength(72)
+  senhaAtual?: string;
+
+  @ApiPropertyOptional({ example: 'carlos.contato@recytech.com', description: 'Novo e-mail de contato' })
+  @ValidateIf((_, v) => v !== undefined)
+  @NormalizarEmail()
   @IsEmail({}, { message: 'Informe um e-mail válido.' })
+  @MaxLength(254)
   email?: string;
 }

@@ -1,25 +1,30 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  IsString,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
 
 /**
  * DTO validado para atualização parcial de veículo do Catador.
  */
 export class UpdateVeiculoCatadorDto {
   @ApiPropertyOptional({ example: 'XYZ9K88' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @MinLength(7)
   @MaxLength(10)
   placa?: string;
 
   @ApiPropertyOptional({ example: 'Saveiro Robust' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @MaxLength(80)
   modelo?: string;
 
   @ApiPropertyOptional({ example: 'medio' })
-  @IsOptional()
+  @ValidateIf((_, v) => v !== undefined)
   @IsString()
   @MaxLength(40)
   porte?: string;

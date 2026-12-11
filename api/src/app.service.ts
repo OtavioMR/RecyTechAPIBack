@@ -1,12 +1,11 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
+
+const HEALTH_CACHE_TTL_MS = 5_000;
 
 export interface HealthCheckResponse {
   status: 'ok';
   database: 'connected';
-  environment: string;
-  uptime: number;
   timestamp: string;
 }
 
@@ -15,10 +14,9 @@ export interface HealthCheckResponse {
  */
 @Injectable()
 export class AppService {
-  constructor(
-    private readonly dataSource: DataSource,
-    private readonly configService: ConfigService,
-  ) {}
+  private healthCache: { expiresAt: number; ok: boolean } | null = null;
+
+  constructor(private readonly dataSource: DataSource) {}
 
   /**
    * Retorna informações básicas de identificação da API na rota raiz.
@@ -33,25 +31,31 @@ export class AppService {
   }
 
   /**
-   * Verifica a conectividade ativa com o banco de dados PostgreSQL executando `SELECT 1`.
+   * Verifica a conectividade ativa com o banco de dados PostgreSQL executando `SELECT 1` (resultado em cache por 5s).
    * Lança `503 Service Unavailable` caso o banco esteja inacessível.
    */
   async checkHealth(): Promise<HealthCheckResponse> {
-    try {
-      await this.dataSource.query('SELECT 1');
-      return {
-        status: 'ok',
-        database: 'connected',
-        environment: this.configService.get<string>('NODE_ENV', 'development'),
-        uptime: Math.floor(process.uptime()),
-        timestamp: new Date().toISOString(),
-      };
-    } catch {
+    const now = Date.now();
+    let ok: boolean;
+    if (this.healthCache && this.healthCache.expiresAt > now) {
+      ok = this.healthCache.ok;
+    } else {
+      try {
+        await this.dataSource.query('SELECT 1');
+        ok = true;
+      } catch {
+        ok = false;
+      }
+      this.healthCache = { ok, expiresAt: now + HEALTH_CACHE_TTL_MS };
+    }
+
+    if (!ok) {
       throw new ServiceUnavailableException({
         status: 'error',
         database: 'disconnected',
         timestamp: new Date().toISOString(),
       });
     }
+    return { status: 'ok', database: 'connected', timestamp: new Date().toISOString() };
   }
 }

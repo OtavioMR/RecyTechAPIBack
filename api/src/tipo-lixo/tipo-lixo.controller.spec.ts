@@ -6,7 +6,6 @@ describe('TipoLixoController', () => {
   let controller: TipoLixoController;
   const mockService = {
     findAllAtivos: jest.fn().mockResolvedValue([{ id: 1, nome: 'Plástico' }]),
-    create: jest.fn().mockResolvedValue({ id: 7, nome: 'Baterias' }),
   };
 
   beforeEach(async () => {
@@ -18,11 +17,8 @@ describe('TipoLixoController', () => {
     controller = module.get<TipoLixoController>(TipoLixoController);
   });
 
-  it('deve listar tipos ativos e criar nova categoria', async () => {
+  it('deve listar tipos ativos e não expor criação pública', async () => {
     await expect(controller.findAll()).resolves.toEqual([{ id: 1, nome: 'Plástico' }]);
-    await expect(controller.create({ nome: 'Baterias' })).resolves.toEqual({
-      id: 7,
-      nome: 'Baterias',
-    });
+    expect((controller as unknown as Record<string, unknown>).create).toBeUndefined();
   });
 });

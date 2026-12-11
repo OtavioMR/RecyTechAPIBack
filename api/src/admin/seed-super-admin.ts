@@ -28,8 +28,30 @@ function loadEnvFile(envPath: string) {
   }
 }
 
+const MIN_PASSWORD_LENGTH = 12;
+const SALT_ROUNDS = 12;
+
+/**
+ * Bootstrap único do Super Administrador (executar manualmente: `npm run seed:super-admin`).
+ * - Lê SUPER_ADMIN_EMAIL e SUPER_ADMIN_INITIAL_PASSWORD (>= 12 caracteres) do ambiente.
+ * - Cria o Super Admin somente se não existir administrador com o e-mail informado.
+ * - Nunca sobrescreve hash/dados de um administrador existente.
+ * - Não altera o schema (sem synchronize).
+ */
 async function seedSuperAdmin() {
   loadEnvFile(path.resolve(process.cwd(), '.env'));
+
+  const email = (process.env.SUPER_ADMIN_EMAIL ?? '').trim().toLowerCase();
+  const senhaInicial = process.env.SUPER_ADMIN_INITIAL_PASSWORD ?? '';
+
+  if (!email || !email.includes('@')) {
+    throw new Error('Defina SUPER_ADMIN_EMAIL com um e-mail válido.');
+  }
+  if (senhaInicial.length < MIN_PASSWORD_LENGTH) {
+    throw new Error(
+      `SUPER_ADMIN_INITIAL_PASSWORD deve ter ao menos ${MIN_PASSWORD_LENGTH} caracteres.`,
+    );
+  }
 
   const dataSource = new DataSource({
     type: 'postgres',
@@ -39,45 +61,38 @@ async function seedSuperAdmin() {
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_DATABASE || 'recytech',
     entities: [Administrador],
-    synchronize: true,
+    synchronize: false,
   });
 
   await dataSource.initialize();
 
   try {
     const repo = dataSource.getRepository(Administrador);
-    const email = 'otavvioo11@gmail.com';
-    const senhaHash = await bcrypt.hash('senha123', 12);
-
-    let admin = await repo.findOne({ where: { email }, withDeleted: true });
-    if (admin) {
-      admin.nomeCompleto = 'Otávio Monteiro Rodrigues';
-      admin.senha = senhaHash;
-      admin.nivel = AdminLevel.SUPER_ADMIN;
-      admin.permissoes = [...ALL_ADMIN_PERMISSIONS];
-      admin.ativo = true;
-      admin.deletedAt = null;
-      await repo.save(admin);
-      console.log(`Super Administrador atualizado no banco: ${admin.nomeCompleto} (${admin.email}) [id=${admin.id}]`);
-    } else {
-      admin = repo.create({
-        nomeCompleto: 'Otávio Monteiro Rodrigues',
-        email,
-        senha: senhaHash,
-        nivel: AdminLevel.SUPER_ADMIN,
-        permissoes: [...ALL_ADMIN_PERMISSIONS],
-        ativo: true,
-        criadoPorId: null,
-      });
-      await repo.save(admin);
-      console.log(`Super Administrador criado no banco: ${admin.nomeCompleto} (${admin.email}) [id=${admin.id}]`);
+    const existente = await repo.findOne({ where: { email }, withDeleted: true });
+    if (existente) {
+      console.log(
+        `Administrador com o e-mail informado já existe [id=${existente.id}]. Nada foi alterado.`,
+      );
+      return;
     }
+
+    const admin = repo.create({
+      nomeCompleto: process.env.SUPER_ADMIN_NAME?.trim() || 'Super Administrador',
+      email,
+      senha: await bcrypt.hash(senhaInicial, SALT_ROUNDS),
+      nivel: AdminLevel.SUPER_ADMIN,
+      permissoes: [...ALL_ADMIN_PERMISSIONS],
+      ativo: true,
+      criadoPorId: null,
+    });
+    await repo.save(admin);
+    console.log(`Super Administrador criado [id=${admin.id}]. Troque a senha após o primeiro login.`);
   } finally {
     await dataSource.destroy();
   }
 }
 
 seedSuperAdmin().catch((err) => {
-  console.error('Erro ao cadastrar Super Administrador:', err);
+  console.error('Erro ao cadastrar Super Administrador:', err instanceof Error ? err.message : err);
   process.exit(1);
 });

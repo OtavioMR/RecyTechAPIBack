@@ -1,11 +1,15 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { DataSource, In, IsNull, Repository } from 'typeorm';
+import { DataSource, ILike, In, IsNull, Repository } from 'typeorm';
 import { DadosUsuario } from '../../Dados-Usuario/entity/dados-usuario.entity';
 import { EnderecoUsuario } from '../../endereco-usuario/entity/endereco-usuario.entity';
 import { Pedido } from '../../pedido/entity/pedido.entity';
 import { StatusPedido } from '../../pedido/enums/status-pedido.enum';
+import { Role } from '../../auth/enums/role.enum';
+import { escaparLike } from '../../common/util/like.util';
+import { assertSenhaAtual } from '../../auth/senha-atual.util';
+import { ColetasGateway } from '../../realtime/coletas.gateway';
 import { CreateUsuarioDto } from '../dto/create-usuario.dto';
 import { UpdateUsuarioDto } from '../dto/update-usuario.dto';
 import { Usuario } from '../entity/usuario.entity';
@@ -24,6 +28,7 @@ export class UsuarioService {
     @InjectRepository(DadosUsuario)
     private readonly dadosUsuarioRepository: Repository<DadosUsuario>,
     private readonly dataSource: DataSource,
+    private readonly coletasGateway: ColetasGateway,
   ) {}
 
   /**
@@ -31,10 +36,9 @@ export class UsuarioService {
    * evitando usuários órfãos sem e-mail em caso de falha parcial.
    */
   async create(dto: CreateUsuarioDto) {
-    const emailExistente = await this.dadosUsuarioRepository.findOne({
-      where: { emailUsuario: dto.email },
-    });
-    if (emailExistente) {
+    // REC-16: e-mail sempre normalizado; comparação case-insensitive.
+    const email = dto.email.trim().toLowerCase();
+    if (await this.emailEmUso(email)) {
       throw new ConflictException('Este e-mail já está cadastrado.');
     }
 
@@ -48,7 +52,7 @@ export class UsuarioService {
       const usuarioSalvo = await manager.save(Usuario, novoUsuario);
 
       const novosDados = manager.create(DadosUsuario, {
-        emailUsuario: dto.email,
+        emailUsuario: email,
         usuario: usuarioSalvo,
       });
       const dadosSalvos = await manager.save(DadosUsuario, novosDados);
@@ -89,6 +93,13 @@ export class UsuarioService {
   }
 
   /**
+   * Invalida todos os tokens emitidos para o morador (logout) — REC-08.
+   */
+  async bumpTokenVersion(id: number): Promise<void> {
+    await this.usuarioRepository.increment({ id }, 'tokenVersion', 1);
+  }
+
+  /**
    * Busca os dados do usuário pelo e-mail selecionando explicitamente `usuario.senha`
    * apenas para validação no fluxo de login.
    */
@@ -97,8 +108,17 @@ export class UsuarioService {
       .createQueryBuilder('dados')
       .innerJoinAndSelect('dados.usuario', 'usuario')
       .addSelect('usuario.senha')
-      .where('dados.emailUsuario = :email', { email })
+      .where('LOWER(dados.emailUsuario) = :email', { email: email.trim().toLowerCase() })
       .getOne();
+  }
+
+  /** Existe morador ativo com este e-mail (comparação case-insensitive)? Opcionalmente ignora um registro. */
+  private async emailEmUso(email: string, ignorarDadosId?: number): Promise<boolean> {
+    // ILIKE sem curingas (escapados) == igualdade case-insensitive.
+    const existente = await this.dadosUsuarioRepository.findOne({
+      where: { emailUsuario: ILike(escaparLike(email.trim())) },
+    });
+    return !!existente && existente.id !== ignorarDadosId;
   }
 
   /**
@@ -114,6 +134,20 @@ export class UsuarioService {
       throw new NotFoundException('Usuário não encontrado.');
     }
 
+    // REC-09: trocar senha ou e-mail exige a senha atual do titular.
+    const novoEmail = dto.email?.trim().toLowerCase();
+    const emailMudou =
+      !!novoEmail && novoEmail !== usuario.dadosUsuario?.emailUsuario?.trim().toLowerCase();
+    const credenciaisMudaram = !!dto.senha || emailMudou;
+    if (credenciaisMudaram) {
+      const { senha: senhaHash } = await this.usuarioRepository
+        .createQueryBuilder('u')
+        .addSelect('u.senha')
+        .where('u.id = :id', { id })
+        .getOneOrFail();
+      await assertSenhaAtual(senhaHash, dto.senhaAtual);
+    }
+
     if (dto.nomeCompleto) {
       usuario.nomeCompleto = dto.nomeCompleto;
     }
@@ -126,14 +160,11 @@ export class UsuarioService {
       usuario.senha = await bcrypt.hash(dto.senha, SALT_ROUNDS);
     }
 
-    if (dto.email && usuario.dadosUsuario && dto.email !== usuario.dadosUsuario.emailUsuario) {
-      const emailExistente = await this.dadosUsuarioRepository.findOne({
-        where: { emailUsuario: dto.email },
-      });
-      if (emailExistente && emailExistente.id !== usuario.dadosUsuario.id) {
+    if (novoEmail && usuario.dadosUsuario && emailMudou) {
+      if (await this.emailEmUso(novoEmail, usuario.dadosUsuario.id)) {
         throw new ConflictException('Este e-mail já está em uso.');
       }
-      usuario.dadosUsuario.emailUsuario = dto.email;
+      usuario.dadosUsuario.emailUsuario = novoEmail;
     }
 
     await this.dataSource.transaction(async (manager) => {
@@ -141,7 +172,14 @@ export class UsuarioService {
       if (dto.email && usuario.dadosUsuario) {
         await manager.save(DadosUsuario, usuario.dadosUsuario);
       }
+      if (credenciaisMudaram) {
+        await manager.increment(Usuario, { id }, 'tokenVersion', 1);
+      }
     });
+
+    if (credenciaisMudaram) {
+      this.coletasGateway.disconnectUser(Role.USUARIO, id);
+    }
 
     return this.findOne(id);
   }
@@ -187,7 +225,10 @@ export class UsuarioService {
 
       await manager.softDelete(DadosUsuario, { usuario: { id }, deletedAt: IsNull() });
       await manager.softDelete(EnderecoUsuario, { usuario: { id }, deletedAt: IsNull() });
+      await manager.increment(Usuario, { id }, 'tokenVersion', 1);
       await manager.softDelete(Usuario, id);
     });
+
+    this.coletasGateway.disconnectUser(Role.USUARIO, id);
   }
 }

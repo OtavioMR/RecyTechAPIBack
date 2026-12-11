@@ -1,6 +1,5 @@
 import {
   ConflictException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -69,7 +68,8 @@ export class VeiculoCatadorService {
     }
 
     if (veiculo.catador.id !== catadorId) {
-      throw new ForbiddenException('Você não tem permissão para acessar este veículo.');
+      // REC-15: veículo de outro catador é indistinguível de veículo inexistente (404).
+      throw new NotFoundException('Veículo não encontrado.');
     }
 
     return veiculo;

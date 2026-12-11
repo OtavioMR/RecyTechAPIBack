@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { DatabaseExceptionFilter } from './common/filters/database-exception.filter';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { AppThrottlerGuard } from './common/guards/login-throttler.guard';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { UsuarioModule } from './Usuario/usuario.module';
@@ -17,20 +19,7 @@ import { PedidoModule } from './pedido/pedido.module';
 import { ItemPedidoModule } from './item-pedido/item-pedido.module';
 import { AdminModule } from './admin/admin.module';
 import { RealtimeModule } from './realtime/realtime.module';
-
-/**
- * Valida que todas as variáveis de ambiente obrigatórias estão presentes antes de subir a aplicação.
- * Falhar cedo (fail-fast) evita erros silenciosos de conexão ou segurança em produção.
- */
-function validateEnv(config: Record<string, unknown>): Record<string, unknown> {
-  const required = ['DB_HOST', 'DB_PORT', 'DB_USERNAME', 'DB_PASSWORD', 'DB_DATABASE', 'JWT_SECRET'];
-  for (const key of required) {
-    if (!config[key] || String(config[key]).trim() === '') {
-      throw new Error(`Variável de ambiente obrigatória ausente: ${key}`);
-    }
-  }
-  return config;
-}
+import { validateEnv } from './config/env.validation';
 
 @Module({
   imports: [
@@ -58,7 +47,6 @@ function validateEnv(config: Record<string, unknown>): Record<string, unknown> {
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
         const env = config.get<string>('NODE_ENV', 'development');
-        const isProd = env === 'production';
         const isTest = env === 'test';
         const database = isTest
           ? config.get<string>('DB_TEST_DATABASE') || config.getOrThrow<string>('DB_DATABASE')
@@ -72,7 +60,9 @@ function validateEnv(config: Record<string, unknown>): Record<string, unknown> {
           password: config.getOrThrow<string>('DB_PASSWORD'),
           database,
           autoLoadEntities: true,
-          synchronize: !isProd,
+          // Schema só via migrations; synchronize exclusivamente no banco efêmero de testes (REC-02)
+          synchronize: isTest,
+          migrationsRun: false,
         };
       },
     }),
@@ -95,7 +85,11 @@ function validateEnv(config: Record<string, unknown>): Record<string, unknown> {
     AppService,
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: AppThrottlerGuard,
+    },
+    {
+      provide: APP_FILTER,
+      useClass: DatabaseExceptionFilter,
     },
   ],
 })

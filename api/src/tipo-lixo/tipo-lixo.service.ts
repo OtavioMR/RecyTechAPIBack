@@ -1,7 +1,6 @@
-import { ConflictException, Injectable, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { CreateTipoLixoDto } from './dto/create-tipo-lixo.dto';
 import { TipoLixo } from './entity/tipoLixo.entity';
 
 const CATEGORIAS_PADRAO: Array<{ nome: string; descricao: string }> = [
@@ -46,28 +45,5 @@ export class TipoLixoService implements OnModuleInit {
       where: { ativo: true },
       order: { id: 'ASC' },
     });
-  }
-
-  /**
-   * Cadastra uma nova categoria validando duplicidade de nome (case-insensitive).
-   */
-  async create(dto: CreateTipoLixoDto): Promise<TipoLixo> {
-    const nomeNormalizado = dto.nome.trim();
-    const existente = await this.tipoLixoRepository
-      .createQueryBuilder('tipo')
-      .where('LOWER(tipo.nome) = LOWER(:nome)', { nome: nomeNormalizado })
-      .getOne();
-
-    if (existente) {
-      throw new ConflictException('Já existe um tipo de lixo cadastrado com este nome.');
-    }
-
-    const novoTipo = this.tipoLixoRepository.create({
-      nome: nomeNormalizado,
-      descricao: dto.descricao,
-      ativo: true,
-    });
-
-    return this.tipoLixoRepository.save(novoTipo);
   }
 }

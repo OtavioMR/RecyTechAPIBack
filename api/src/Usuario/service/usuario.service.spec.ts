@@ -6,6 +6,7 @@ import { DataSource, IsNull } from 'typeorm';
 import { DadosUsuario } from '../../Dados-Usuario/entity/dados-usuario.entity';
 import { EnderecoUsuario } from '../../endereco-usuario/entity/endereco-usuario.entity';
 import { Pedido } from '../../pedido/entity/pedido.entity';
+import { ColetasGateway } from '../../realtime/coletas.gateway';
 import { Usuario } from '../entity/usuario.entity';
 import { UsuarioService } from './usuario.service';
 
@@ -36,6 +37,7 @@ describe('UsuarioService', () => {
     save: jest.fn(async (_, entity) => ({ id: 1, ...entity })),
     count: jest.fn().mockResolvedValue(0),
     softDelete: jest.fn().mockResolvedValue({}),
+    increment: jest.fn().mockResolvedValue({}),
     createQueryBuilder: jest.fn(() => mockUpdateQb),
   };
   const mockDataSource = {
@@ -50,6 +52,7 @@ describe('UsuarioService', () => {
         { provide: getRepositoryToken(Usuario), useValue: mockUsuarioRepo },
         { provide: getRepositoryToken(DadosUsuario), useValue: mockDadosRepo },
         { provide: DataSource, useValue: mockDataSource },
+        { provide: ColetasGateway, useValue: { disconnectUser: jest.fn() } },
       ],
     }).compile();
 

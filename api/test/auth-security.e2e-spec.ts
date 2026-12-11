@@ -142,12 +142,12 @@ describe('Segurança, Autenticação e Controle de Acesso (E2E)', () => {
     await request(server)
       .get(`/enderecos/${endM1.body.id}`)
       .set('Authorization', `Bearer ${tokenM2}`)
-      .expect(403);
+      .expect(404); // REC-15: recurso de outro morador é indistinguível de inexistente
 
     await request(server)
       .delete(`/enderecos/${endM1.body.id}`)
       .set('Authorization', `Bearer ${tokenM2}`)
-      .expect(403);
+      .expect(404);
 
     // 9. Login com senha errada deve retornar 401 genérico
     await request(server)

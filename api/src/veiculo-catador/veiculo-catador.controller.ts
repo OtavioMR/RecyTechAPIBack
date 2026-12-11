@@ -54,8 +54,7 @@ export class VeiculoCatadorController {
   @ApiOperation({ summary: 'Buscar detalhes de um veículo meu' })
   @ApiParam({ name: 'id', type: Number })
   @ApiResponse({ status: 200, description: 'Veículo encontrado.' })
-  @ApiResponse({ status: 403, description: 'Veículo pertence a outro catador.' })
-  @ApiResponse({ status: 404, description: 'Veículo não encontrado.' })
+  @ApiResponse({ status: 404, description: 'Veículo não encontrado (ou de outro catador).' })
   findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
     return this.veiculoService.findOneByOwner(id, user.id);
   }

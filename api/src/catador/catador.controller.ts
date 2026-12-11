@@ -10,12 +10,16 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+import { instanceToPlain } from 'class-transformer';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { STRICT_THROTTLE } from '../common/throttle.constants';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '../auth/enums/role.enum';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { Catador } from './entity/catador.entity';
 import { CatadorService } from './catador.service';
 import { CreateCatadorDto } from './dto/create-catador.dto';
 import { UpdateCatadorDto } from './dto/update-catador.dto';
@@ -31,6 +35,7 @@ export class CatadorController {
   constructor(private readonly catadorService: CatadorService) {}
 
   @Post()
+  @Throttle(STRICT_THROTTLE)
   @ApiOperation({
     summary: 'Cadastrar novo catador',
     description: 'Cria uma conta de catador parceiro com nome, usuário, e-mail e senha.',
@@ -38,6 +43,7 @@ export class CatadorController {
   @ApiResponse({ status: 201, description: 'Catador cadastrado com sucesso.' })
   @ApiResponse({ status: 400, description: 'Dados inválidos.' })
   @ApiResponse({ status: 409, description: 'E-mail ou nome de usuário já cadastrado.' })
+  @ApiResponse({ status: 429, description: 'Muitas tentativas de cadastro.' })
   create(@Body() dto: CreateCatadorDto) {
     return this.catadorService.create(dto);
   }
@@ -50,8 +56,8 @@ export class CatadorController {
   @ApiResponse({ status: 200, description: 'Perfil do catador retornado com sucesso.' })
   @ApiResponse({ status: 401, description: 'Não autenticado.' })
   @ApiResponse({ status: 403, description: 'Acesso restrito a catadores.' })
-  getProfile(@CurrentUser() user: AuthenticatedUser) {
-    return this.catadorService.findOne(user.id);
+  async getProfile(@CurrentUser() user: AuthenticatedUser) {
+    return this.comLocalizacaoDoDono(await this.catadorService.findOne(user.id));
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -61,8 +67,8 @@ export class CatadorController {
   @ApiOperation({ summary: 'Atualizar meu perfil de catador' })
   @ApiResponse({ status: 200, description: 'Perfil atualizado com sucesso.' })
   @ApiResponse({ status: 409, description: 'E-mail ou nome de usuário já em uso.' })
-  updateProfile(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateCatadorDto) {
-    return this.catadorService.update(user.id, dto);
+  async updateProfile(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateCatadorDto) {
+    return this.comLocalizacaoDoDono(await this.catadorService.update(user.id, dto));
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -95,5 +101,19 @@ export class CatadorController {
   @ApiResponse({ status: 409, description: 'Conta possui coleta a caminho ou em andamento.' })
   removeProfile(@CurrentUser() user: AuthenticatedUser) {
     return this.catadorService.remove(user.id);
+  }
+
+  /**
+   * A localização do catador é `@Exclude()` na entidade; somente o próprio dono
+   * (rotas `/me`) a recebe, de forma explícita.
+   */
+  private comLocalizacaoDoDono(catador: Catador) {
+    return {
+      ...instanceToPlain(catador),
+      latitude: catador.latitude ?? null,
+      longitude: catador.longitude ?? null,
+      localizacaoFonte: catador.localizacaoFonte ?? null,
+      localizacaoAtualizadaEm: catador.localizacaoAtualizadaEm ?? null,
+    };
   }
 }

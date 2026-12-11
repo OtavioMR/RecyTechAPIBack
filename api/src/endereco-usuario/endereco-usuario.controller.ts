@@ -53,8 +53,7 @@ export class EnderecoUsuarioController {
   @ApiOperation({ summary: 'Buscar detalhes de um endereço meu' })
   @ApiParam({ name: 'id', type: Number })
   @ApiResponse({ status: 200, description: 'Endereço encontrado.' })
-  @ApiResponse({ status: 403, description: 'Endereço pertence a outro morador.' })
-  @ApiResponse({ status: 404, description: 'Endereço não encontrado.' })
+  @ApiResponse({ status: 404, description: 'Endereço não encontrado (ou de outro morador).' })
   findOne(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
     return this.enderecoService.findOneByOwner(id, user.id);
   }
@@ -63,8 +62,8 @@ export class EnderecoUsuarioController {
   @ApiOperation({ summary: 'Atualizar um endereço meu' })
   @ApiParam({ name: 'id', type: Number })
   @ApiResponse({ status: 200, description: 'Endereço atualizado.' })
-  @ApiResponse({ status: 403, description: 'Endereço pertence a outro morador.' })
-  @ApiResponse({ status: 404, description: 'Endereço não encontrado.' })
+  @ApiResponse({ status: 404, description: 'Endereço não encontrado (ou de outro morador).' })
+  @ApiResponse({ status: 409, description: 'Endereço vinculado a pedido em andamento.' })
   update(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateEnderecoUsuarioDto,
@@ -78,8 +77,8 @@ export class EnderecoUsuarioController {
   @ApiOperation({ summary: 'Remover um endereço meu' })
   @ApiParam({ name: 'id', type: Number })
   @ApiResponse({ status: 204, description: 'Endereço removido com sucesso.' })
-  @ApiResponse({ status: 403, description: 'Endereço pertence a outro morador.' })
-  @ApiResponse({ status: 404, description: 'Endereço não encontrado.' })
+  @ApiResponse({ status: 404, description: 'Endereço não encontrado (ou de outro morador).' })
+  @ApiResponse({ status: 409, description: 'Endereço vinculado a pedido em andamento.' })
   remove(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
     return this.enderecoService.remove(id, user.id);
   }

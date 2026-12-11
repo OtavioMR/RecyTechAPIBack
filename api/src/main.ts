@@ -1,94 +1,44 @@
-import { ClassSerializerInterceptor, ValidationPipe } from '@nestjs/common';
-import { NestFactory, Reflector } from '@nestjs/core';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { json, urlencoded } from 'express';
-import helmet from 'helmet';
+import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
+import { configureApp } from './app.setup';
 
 /**
  * Inicializa a aplicação NestJS com todas as camadas de segurança,
- * validação global, serialização de entidades e documentação Swagger.
+ * validação global, serialização de entidades e documentação Swagger (fora de produção).
  */
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  configureApp(app);
 
-  // Headers HTTP de segurança (XSS, Clickjacking, MIME-sniffing, etc.)
-  app.use(helmet());
-  app.use(json({ limit: '2mb' }));
-  app.use(urlencoded({ extended: true, limit: '2mb' }));
-
-  // CORS configurável via variável de ambiente
-  const corsOrigin = process.env.CORS_ORIGIN || '*';
-  app.enableCors({
-    origin: corsOrigin === '*' ? '*' : corsOrigin.split(',').map((o) => o.trim()),
-    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    allowedHeaders: 'Content-Type, Accept, Authorization',
-  });
-
-  // Validação rigorosa de DTOs: remove propriedades extras e rejeita payloads não permitidos
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: { enableImplicitConversion: true },
-    }),
-  );
-
-  // Aplica decorators @Exclude() / @Expose() (ex.: nunca expor hash de senha no JSON)
-  app.useGlobalInterceptors(new ClassSerializerInterceptor(app.get(Reflector)));
-
-  // Configuração da documentação interativa Swagger (OpenAPI 3)
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('RecyTech API')
-    .setDescription(
-      [
-        'API RESTful da plataforma **RecyTech** — conexão em tempo real entre **Moradores (Usuários)** e **Catadores** de materiais recicláveis.',
-        '',
-        '### Fluxo de Uso Rápido',
-        '1. **Morador**: Cadastre-se em `POST /usuarios`, faça login em `POST /auth/login/usuario`, cadastre um endereço em `POST /enderecos` e crie um pedido de coleta em `POST /pedidos`.',
-        '2. **Catador**: Cadastre-se em `POST /catadores`, faça login em `POST /auth/login/catador`, informe seu telefone em `PATCH /dados-catador/me`, cadastre um veículo em `POST /veiculos` e aceite coletas em `POST /pedidos/:id/aceitar`.',
-        '',
-        '### Autenticação',
-        'Clique no botão **Authorize** acima e informe apenas o token JWT (ou `Bearer <token>`) retornado no login.',
-      ].join('\n'),
-    )
-    .setVersion('2.0.0')
-    .addBearerAuth(
-      {
-        type: 'http',
-        scheme: 'bearer',
-        bearerFormat: 'JWT',
-        description: 'Insira o token JWT obtido no endpoint de login',
-      },
-      'access-token',
-    )
-    .build();
-
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('api', app, document, {
-    swaggerOptions: {
-      persistAuthorization: true,
-    },
-  });
+  // Encerramento gracioso (SIGTERM/SIGINT) para orquestradores (REC-31)
+  app.enableShutdownHooks();
 
   const port = Number(process.env.PORT) || 3000;
   const env = process.env.NODE_ENV || 'development';
   await app.listen(port);
 
+  // Timeouts compatíveis com load balancers (keep-alive do proxy deve ser menor)
+  const server = app.getHttpServer();
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+
   // Banner claro no terminal (VS Code / Docker) com todas as URLs úteis
   const baseUrl = `http://localhost:${port}`;
+  const swaggerOn = env !== 'production';
   console.log('');
   console.log('==============================================================');
   console.log('  RecyTech API iniciada com sucesso!');
   console.log('--------------------------------------------------------------');
   console.log(`  Aplicacao    : ${baseUrl}`);
-  console.log(`  Swagger UI   : ${baseUrl}/api`);
-  console.log(`  Swagger JSON : ${baseUrl}/api-json`);
+  if (swaggerOn) {
+    console.log(`  Swagger UI   : ${baseUrl}/api`);
+    console.log(`  Swagger JSON : ${baseUrl}/api-json`);
+  }
   console.log(`  Health Check : ${baseUrl}/health`);
   console.log(`  Ambiente     : ${env}`);
   console.log('==============================================================');
   console.log('');
 }
 
-bootstrap();
+void bootstrap();

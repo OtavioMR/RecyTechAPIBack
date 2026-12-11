@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsEnum,
@@ -53,6 +54,7 @@ export class CreatePedidoDto {
   })
   @IsArray()
   @ArrayMinSize(1, { message: 'O pedido deve conter pelo menos 1 item reciclável.' })
+  @ArrayMaxSize(10, { message: 'O pedido pode conter no máximo 10 itens.' })
   @ValidateNested({ each: true })
   @Type(() => CreateItemPedidoDto)
   itens: CreateItemPedidoDto[];

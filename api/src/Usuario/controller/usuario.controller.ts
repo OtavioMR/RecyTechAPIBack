@@ -10,6 +10,8 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+import { STRICT_THROTTLE } from '../../common/throttle.constants';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { Role } from '../../auth/enums/role.enum';
@@ -34,6 +36,7 @@ export class UsuarioController {
    * Cadastra um novo morador na plataforma.
    */
   @Post()
+  @Throttle(STRICT_THROTTLE)
   @ApiOperation({
     summary: 'Cadastrar novo morador',
     description: 'Cria uma conta de morador com nome completo, usuário, e-mail e senha.',
@@ -41,6 +44,7 @@ export class UsuarioController {
   @ApiResponse({ status: 201, description: 'Morador cadastrado com sucesso.' })
   @ApiResponse({ status: 400, description: 'Dados inválidos.' })
   @ApiResponse({ status: 409, description: 'E-mail ou nome de usuário já cadastrado.' })
+  @ApiResponse({ status: 429, description: 'Muitas tentativas de cadastro.' })
   create(@Body() dto: CreateUsuarioDto) {
     return this.usuarioService.create(dto);
   }
