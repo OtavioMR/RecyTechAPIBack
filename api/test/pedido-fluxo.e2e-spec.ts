@@ -53,6 +53,8 @@ describe('Fluxo Completo de Coleta Uber/99 (E2E)', () => {
         cidade: 'Campinas',
         estado: 'sp',
         cep: '13010-000',
+        latitude: -22.9,
+        longitude: -47.06,
       })
       .expect(201);
 

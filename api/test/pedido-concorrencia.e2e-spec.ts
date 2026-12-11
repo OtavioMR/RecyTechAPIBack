@@ -50,6 +50,8 @@ describe('Concorrência no Aceite de Pedido — Lock Pessimista (E2E)', () => {
         cidade: 'São Paulo',
         estado: 'SP',
         cep: '01000-000',
+        latitude: -22.9,
+        longitude: -47.06,
       })
       .expect(201);
 

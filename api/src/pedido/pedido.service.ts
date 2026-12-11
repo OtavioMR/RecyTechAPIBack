@@ -246,8 +246,9 @@ export class PedidoService {
     const resultados: PedidoDisponivel[] = [];
 
     for (const pedido of pedidos) {
+      // Fail-closed: endereço sem coordenadas não pode ser validado contra o raio e não aparece.
       const distanciaKm = this.distanciaAtePedido(contexto, pedido);
-      if (distanciaKm != null && distanciaKm > this.raioDoPedido(pedido)) {
+      if (distanciaKm == null || distanciaKm > this.raioDoPedido(pedido)) {
         continue;
       }
       resultados.push({ ...mascararPedidoParaCatador(pedido), distanciaKm });
@@ -308,7 +309,7 @@ export class PedidoService {
     }
 
     const distanciaKm = this.distanciaAtePedido(contexto, pedido);
-    if (distanciaKm != null && distanciaKm > this.raioDoPedido(pedido)) {
+    if (distanciaKm == null || distanciaKm > this.raioDoPedido(pedido)) {
       throw naoEncontrado;
     }
 
@@ -401,7 +402,7 @@ export class PedidoService {
         contexto,
         enderecoPedido ?? ({ endereco: null } as unknown as Pedido),
       );
-      if (distanciaKm != null && distanciaKm > this.raioDoPedido(pedido)) {
+      if (distanciaKm == null || distanciaKm > this.raioDoPedido(pedido)) {
         throw new ForbiddenException('Esta coleta está fora do seu raio de atendimento.');
       }
 

@@ -63,6 +63,8 @@ describe('Soft Delete e Restauração Global (E2E)', () => {
         cidade: 'São Paulo',
         estado: 'SP',
         cep: '01001-000',
+        latitude: -22.9,
+        longitude: -47.06,
       })
       .expect(201);
 
@@ -76,6 +78,8 @@ describe('Soft Delete e Restauração Global (E2E)', () => {
         cidade: 'São Paulo',
         estado: 'SP',
         cep: '01002-000',
+        latitude: -22.9,
+        longitude: -47.06,
       })
       .expect(201);
 

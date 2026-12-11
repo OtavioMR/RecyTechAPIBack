@@ -44,6 +44,8 @@ describe('Integridade — REC-11, REC-12, REC-17 (E2E)', () => {
         cidade: 'Campinas',
         estado: 'SP',
         cep: '13000-000',
+        latitude: -22.9,
+        longitude: -47.06,
       })
       .expect(201);
     return { token, enderecoId: endereco.body.id as number };

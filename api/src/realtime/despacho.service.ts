@@ -318,29 +318,21 @@ export class DespachoService implements OnModuleInit, OnModuleDestroy {
         continue;
       }
 
-      if (temCoordPedido && catador.latitude != null && catador.longitude != null) {
-        const distanciaKm = calculateDistanceKm(
-          pedidoLat,
-          pedidoLng,
-          catador.latitude,
-          catador.longitude,
-        );
-        if (distanciaKm > raioKm) {
-          continue;
-        }
-
-        notified.add(catador.catadorId);
-        this.gateway.emitToCatador(catador.catadorId, 'pedido:novo', {
-          ...mascararPedidoParaCatador(pedido),
-          distanciaKm,
-        });
-      } else {
-        notified.add(catador.catadorId);
-        this.gateway.emitToCatador(catador.catadorId, 'pedido:novo', {
-          ...mascararPedidoParaCatador(pedido),
-          distanciaKm: null,
-        });
+      // Fail-closed: sem coordenadas (do endereço ou do catador) o raio não pode ser validado.
+      if (!temCoordPedido || catador.latitude == null || catador.longitude == null) {
+        continue;
       }
+
+      const distanciaKm = calculateDistanceKm(pedidoLat, pedidoLng, catador.latitude, catador.longitude);
+      if (distanciaKm > raioKm) {
+        continue;
+      }
+
+      notified.add(catador.catadorId);
+      this.gateway.emitToCatador(catador.catadorId, 'pedido:novo', {
+        ...mascararPedidoParaCatador(pedido),
+        distanciaKm,
+      });
     }
   }
 
