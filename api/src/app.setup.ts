@@ -31,18 +31,8 @@ export function configureApp(app: NestExpressApplication): void {
   // Headers HTTP de segurança (XSS, Clickjacking, MIME-sniffing, etc.)
   app.use(helmet());
 
-  // Parser maior apenas nas rotas de avatar; precisa vir antes do parser global
-  // (o body-parser ignora requisições cujo corpo já foi lido).
-  const avatarJson = json({ limit: AVATAR_BODY_LIMIT });
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    if (req.method === 'PATCH' && AVATAR_ROUTES.includes(req.path.replace(/\/+$/, ''))) {
-      return avatarJson(req, res, next);
-    }
-    next();
-  });
-  app.use(json({ limit: DEFAULT_BODY_LIMIT }));
-  app.use(urlencoded({ extended: true, limit: DEFAULT_BODY_LIMIT }));
-
+  // CORS antes dos parsers: erros de corpo (400/413) também precisam dos headers CORS, senão o
+  // navegador os reporta como falha de CORS e esconde o status real.
   // CORS configurável via variável de ambiente
   const corsOrigin = resolveCorsOrigin(app.get(ConfigService));
   app.enableCors({
@@ -54,6 +44,18 @@ export function configureApp(app: NestExpressApplication): void {
     // REC-18: o front lê o total das listagens paginadas neste header.
     exposedHeaders: ['X-Total-Count'],
   });
+
+  // Parser maior apenas nas rotas de avatar; precisa vir antes do parser global
+  // (o body-parser ignora requisições cujo corpo já foi lido).
+  const avatarJson = json({ limit: AVATAR_BODY_LIMIT });
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'PATCH' && AVATAR_ROUTES.includes(req.path.replace(/\/+$/, ''))) {
+      return avatarJson(req, res, next);
+    }
+    next();
+  });
+  app.use(json({ limit: DEFAULT_BODY_LIMIT }));
+  app.use(urlencoded({ extended: true, limit: DEFAULT_BODY_LIMIT }));
 
   // Socket.IO com a mesma política de origens do CORS HTTP (REC-10)
   app.useWebSocketAdapter(new SocketIoAdapter(app));
