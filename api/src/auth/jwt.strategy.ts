@@ -9,14 +9,41 @@ import { ALL_ADMIN_PERMISSIONS } from '../admin/enums/admin-permission.enum';
 import { CatadorService } from '../catador/catador.service';
 import { JWT_ALGORITHM, JWT_ISSUER } from './jwt.constants';
 import { Role } from './enums/role.enum';
+import type { Request } from 'express';
 import { AuthenticatedUser } from './interfaces/authenticated-user.interface';
+import { AUTH_SCOPE_HEADER, cookieNames, parseCookies, parseScope, resolveCookieSettings } from './sessao/auth-cookies';
+import { papelDoRole } from './sessao/papel.util';
+import { SessaoService } from './sessao/sessao.service';
 
 export interface JwtPayload {
   sub: number;
   role: Role;
   /** Versão da sessão (`tokenVersion` da conta no momento da emissão). */
   tv: number;
+  /** Sessão no servidor (`sessoes_auth.id`): revogada no logout / reuso de refresh token. */
+  sid?: string;
   exp?: number;
+}
+
+/** Origem do access token na requisição (definida pelo extrator). */
+type TokenSource = 'bearer' | 'user-cookie' | 'admin-cookie';
+type RequestComFonte = Request & { authTokenSource?: TokenSource };
+
+/**
+ * Extrai o access token: `Authorization: Bearer` (clientes de API/Swagger/testes) ou o cookie
+ * HttpOnly do escopo indicado por `X-Auth-Scope` (SPA). Nunca mistura escopos.
+ */
+export function extrairAccessToken(req: RequestComFonte, secure: boolean): string | null {
+  const bearer = ExtractJwt.fromAuthHeaderAsBearerToken()(req);
+  if (bearer) {
+    req.authTokenSource = 'bearer';
+    return bearer;
+  }
+  const scope = parseScope(req.headers?.[AUTH_SCOPE_HEADER]) ?? 'user';
+  const token = parseCookies(req.headers?.cookie)[cookieNames(scope, secure).access];
+  if (!token) return null;
+  req.authTokenSource = scope === 'admin' ? 'admin-cookie' : 'user-cookie';
+  return token;
 }
 
 /**
@@ -30,9 +57,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     private readonly usuarioService: UsuarioService,
     private readonly catadorService: CatadorService,
     private readonly adminService: AdminService,
+    private readonly sessaoService: SessaoService,
   ) {
+    const { secure } = resolveCookieSettings();
     super({
-      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      jwtFromRequest: (req: RequestComFonte) => extrairAccessToken(req, secure),
+      passReqToCallback: true,
       ignoreExpiration: false,
       algorithms: [JWT_ALGORITHM],
       issuer: JWT_ISSUER,
@@ -44,7 +74,26 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
    * Valida o payload decodificado e garante que a conta ainda existe no banco.
    * Converte qualquer conta ausente em `401 Unauthorized` (nunca `404`).
    */
-  async validate(payload: JwtPayload): Promise<AuthenticatedUser> {
+  async validate(req: RequestComFonte, payload: JwtPayload): Promise<AuthenticatedUser> {
+    // Cookie de um escopo nunca autentica papel de outro (sessão admin isolada da de campo).
+    const isAdminRole = payload.role === Role.ADMIN || payload.role === Role.SUPER_ADMIN;
+    if (
+      (req.authTokenSource === 'admin-cookie' && !isAdminRole) ||
+      (req.authTokenSource === 'user-cookie' && isAdminRole)
+    ) {
+      throw new UnauthorizedException('Sessão inválida para este escopo.');
+    }
+
+    // Toda sessão tem `sid`; tokens sem ele (emitidos antes das sessões) não são aceitos.
+    if (!payload.sid || !(await this.sessaoService.estaAtiva(payload.sid, papelDoRole(payload.role), payload.sub))) {
+      throw new UnauthorizedException('Sessão encerrada. Faça login novamente.');
+    }
+
+    const user = await this.validarConta(payload);
+    return { ...user, sessaoId: payload.sid };
+  }
+
+  private async validarConta(payload: JwtPayload): Promise<AuthenticatedUser> {
     if (payload.role === Role.USUARIO) {
       const usuario = await this.usuarioService.findByIdOrNull(payload.sub);
       if (!usuario) {

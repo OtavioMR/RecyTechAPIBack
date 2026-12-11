@@ -53,4 +53,25 @@ describe('validateEnv (REC-21)', () => {
   it('exige variáveis obrigatórias', () => {
     expect(() => validateEnv({ ...base, DB_HOST: '' })).toThrow(/DB_HOST/);
   });
+
+  describe('sessão por cookie (REC-07)', () => {
+    const prod = { ...base, NODE_ENV: 'production', CORS_ORIGIN: 'https://app.recytech.com' };
+
+    it('proíbe COOKIE_SECURE=false em produção', () => {
+      expect(() => validateEnv({ ...prod, COOKIE_SECURE: 'false' })).toThrow(/COOKIE_SECURE/);
+    });
+
+    it('SameSite=None exige Secure', () => {
+      expect(() => validateEnv({ ...base, COOKIE_SAMESITE: 'none', COOKIE_SECURE: 'false' })).toThrow(/none/);
+    });
+
+    it('limita o access token a 1h em produção', () => {
+      expect(() => validateEnv({ ...prod, JWT_EXPIRES_IN: '2h' })).toThrow(/JWT_EXPIRES_IN/);
+      expect(() => validateEnv({ ...prod, JWT_EXPIRES_IN: '15m' })).not.toThrow();
+    });
+
+    it('rejeita duração inválida de sessão', () => {
+      expect(() => validateEnv({ ...base, SESSION_TTL_DAYS: '0' })).toThrow(/SESSION_TTL_DAYS/);
+    });
+  });
 });

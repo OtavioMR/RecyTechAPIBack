@@ -1,4 +1,5 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { CsrfMiddleware } from './common/middleware/csrf.middleware';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { DatabaseExceptionFilter } from './common/filters/database-exception.filter';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -93,4 +94,9 @@ import { validateEnv } from './config/env.validation';
     },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    // Defesa CSRF da sessão por cookie HttpOnly (aplicada a todas as rotas).
+    consumer.apply(CsrfMiddleware).forRoutes('*');
+  }
+}

@@ -6,7 +6,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { NextFunction, Request, Response } from 'express';
 import { json, urlencoded } from 'express';
 import helmet from 'helmet';
-import { resolveCorsOrigin, SocketIoAdapter } from './realtime/socket-io.adapter';
+import { corsOriginOption, resolveCorsOrigin, SocketIoAdapter } from './realtime/socket-io.adapter';
 
 /** Limite global de corpo JSON/urlencoded (REC-29). */
 export const DEFAULT_BODY_LIMIT = '100kb';
@@ -46,9 +46,11 @@ export function configureApp(app: NestExpressApplication): void {
   // CORS configurável via variável de ambiente
   const corsOrigin = resolveCorsOrigin(app.get(ConfigService));
   app.enableCors({
-    origin: corsOrigin,
+    origin: corsOriginOption(corsOrigin),
+    // Sessão via cookies HttpOnly: o navegador só envia/aceita cookies com credentials.
+    credentials: true,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    allowedHeaders: 'Content-Type, Accept, Authorization',
+    allowedHeaders: 'Content-Type, Accept, Authorization, X-Auth-Scope',
     // REC-18: o front lê o total das listagens paginadas neste header.
     exposedHeaders: ['X-Total-Count'],
   });
@@ -82,7 +84,7 @@ export function configureApp(app: NestExpressApplication): void {
           '2. **Catador**: Cadastre-se em `POST /catadores`, faça login em `POST /auth/login/catador`, informe seu telefone em `PATCH /dados-catador/me`, cadastre um veículo em `POST /veiculos` e aceite coletas em `POST /pedidos/:id/aceitar`.',
           '',
           '### Autenticação',
-          'Clique no botão **Authorize** acima e informe apenas o token JWT (ou `Bearer <token>`) retornado no login.',
+          'O SPA usa cookies HttpOnly (`X-Auth-Scope`). Para testes aqui, clique em **Authorize** e informe o `access_token` retornado no login (ou `Bearer <token>`).',
         ].join('\n'),
       )
       .setVersion('2.0.0')

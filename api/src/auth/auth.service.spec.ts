@@ -10,6 +10,7 @@ import { ColetasGateway } from '../realtime/coletas.gateway';
 import { UsuarioService } from '../Usuario/service/usuario.service';
 import { AuthService } from './auth.service';
 import { Role } from './enums/role.enum';
+import { SessaoService } from './sessao/sessao.service';
 
 jest.mock('bcrypt', () => ({
   compare: jest.fn(),
@@ -22,6 +23,10 @@ describe('AuthService', () => {
   const mockCatadorService = { findByEmailWithPassword: jest.fn() };
   const mockAdminService = { findByEmailWithPassword: jest.fn() };
   const mockJwtService = { sign: jest.fn().mockReturnValue('jwt.token.mock') };
+  const SID = '11111111-1111-1111-1111-111111111111';
+  const mockSessaoService = {
+    criar: jest.fn().mockResolvedValue({ sessao: { id: SID }, refreshToken: 'refresh.mock' }),
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -32,7 +37,8 @@ describe('AuthService', () => {
         { provide: CatadorService, useValue: mockCatadorService },
         { provide: AdminService, useValue: mockAdminService },
         { provide: JwtService, useValue: mockJwtService },
-        { provide: ColetasGateway, useValue: { disconnectUser: jest.fn() } },
+        { provide: ColetasGateway, useValue: { disconnectUser: jest.fn(), disconnectSession: jest.fn() } },
+        { provide: SessaoService, useValue: mockSessaoService },
       ],
     }).compile();
 
@@ -52,8 +58,8 @@ describe('AuthService', () => {
 
     const res = await service.loginUsuario('maria@recytech.com', '123456');
 
-    expect(mockJwtService.sign).toHaveBeenCalledWith({ sub: 10, role: Role.USUARIO, tv: 0 });
-    expect(res.access_token).toBe('jwt.token.mock');
+    expect(mockJwtService.sign).toHaveBeenCalledWith({ sub: 10, role: Role.USUARIO, tv: 0, sid: SID });
+    expect(res.tokens).toEqual({ accessToken: 'jwt.token.mock', refreshToken: 'refresh.mock' });
     expect((res.usuario as Record<string, unknown>).senha).toBeUndefined();
   });
 
@@ -71,7 +77,7 @@ describe('AuthService', () => {
 
     const res = await service.loginCatador('carlos@recytech.com', '123456');
 
-    expect(mockJwtService.sign).toHaveBeenCalledWith({ sub: 42, role: Role.CATADOR, tv: 0 });
+    expect(mockJwtService.sign).toHaveBeenCalledWith({ sub: 42, role: Role.CATADOR, tv: 0, sid: SID });
     expect(res.catador.id).toBe(42);
     expect((res.catador as Record<string, unknown>).senha).toBeUndefined();
   });
@@ -127,7 +133,7 @@ describe('AuthService', () => {
 
     const res = await service.loginAdmin('admin@example.com', 'SenhaExemplo#2024');
 
-    expect(mockJwtService.sign).toHaveBeenCalledWith({ sub: 1, role: Role.SUPER_ADMIN, tv: 0 });
+    expect(mockJwtService.sign).toHaveBeenCalledWith({ sub: 1, role: Role.SUPER_ADMIN, tv: 0, sid: SID });
     expect(res.administrador.role).toBe(Role.SUPER_ADMIN);
     expect((res.administrador as Record<string, unknown>).senha).toBeUndefined();
   });

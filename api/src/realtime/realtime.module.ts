@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JWT_ALGORITHM, JWT_ISSUER } from '../auth/jwt.constants';
+import { SessaoModule } from '../auth/sessao/sessao.module';
 import { Catador } from '../catador/entity/catador.entity';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { Pedido } from '../pedido/entity/pedido.entity';
@@ -15,6 +16,7 @@ import { DespachoService } from './despacho.service';
 @Module({
   imports: [
     ConfigModule,
+    SessaoModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

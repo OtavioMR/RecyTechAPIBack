@@ -8,6 +8,7 @@ import {
   MessageBody,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  OnGatewayInit,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
@@ -16,6 +17,11 @@ import type { Server, Socket } from 'socket.io';
 import { Repository } from 'typeorm';
 import { Role } from '../auth/enums/role.enum';
 import type { JwtPayload } from '../auth/jwt.strategy';
+import { cookieNames, parseCookies, resolveCookieSettings } from '../auth/sessao/auth-cookies';
+import { papelDoRole } from '../auth/sessao/papel.util';
+import { SessaoService } from '../auth/sessao/sessao.service';
+import { ConfigService } from '@nestjs/config';
+import { isOriginAllowed, resolveCorsOrigin } from './socket-io.adapter';
 import { Catador } from '../catador/entity/catador.entity';
 import { Usuario } from '../Usuario/entity/usuario.entity';
 import { CatadorLocalizacaoSocketDto } from './dto/catador-localizacao-socket.dto';
@@ -40,7 +46,7 @@ const MAX_TIMEOUT_MS = 2 ** 31 - 1;
  */
 // CORS do Socket.IO é configurado por `SocketIoAdapter` (via ConfigService), não aqui.
 @WebSocketGateway({ namespace: '/coletas' })
-export class ColetasGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class ColetasGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
 
@@ -57,11 +63,40 @@ export class ColetasGateway implements OnGatewayConnection, OnGatewayDisconnect 
     private readonly catadorRepository: Repository<Catador>,
     @InjectRepository(Usuario)
     private readonly usuarioRepository: Repository<Usuario>,
+    private readonly sessaoService: SessaoService,
+    private readonly configService: ConfigService,
   ) {}
 
+  /**
+   * Middleware do namespace: recusa ANTES do CONNECT handshakes autenticados por cookie vindos de
+   * origem fora da allowlist (o CORS não protege o transporte websocket).
+   */
+  afterInit(server: Server): void {
+    const nsp = server as unknown as { use?: (fn: (socket: Socket, next: (err?: Error) => void) => void) => void };
+    nsp.use?.((socket, next) => {
+      const extraido = this.extractToken(socket);
+      if (
+        extraido?.viaCookie &&
+        !isOriginAllowed(socket.handshake.headers?.origin, resolveCorsOrigin(this.configService))
+      ) {
+        return next(new Error('Origem não permitida.'));
+      }
+      next();
+    });
+  }
+
   async handleConnection(client: Socket): Promise<void> {
-    const token = this.extractToken(client);
-    if (!token) {
+    const extraido = this.extractToken(client);
+    if (!extraido) {
+      client.disconnect(true);
+      return;
+    }
+    const { token, viaCookie } = extraido;
+
+    // Cookies são ambientes: sem checar a Origin, qualquer site poderia abrir um WebSocket
+    // autenticado (Cross-Site WebSocket Hijacking). O CORS não se aplica ao transporte websocket.
+    if (viaCookie && !isOriginAllowed(client.handshake.headers?.origin, resolveCorsOrigin(this.configService))) {
+      this.logger.debug(`Conexão WebSocket rejeitada (origem não permitida): ${client.id}`);
       client.disconnect(true);
       return;
     }
@@ -84,7 +119,7 @@ export class ColetasGateway implements OnGatewayConnection, OnGatewayDisconnect 
               where: { id: payload.sub },
               select: ['id', 'tokenVersion'],
             });
-      if (!conta || payload.tv !== conta.tokenVersion) {
+      if (!conta || payload.tv !== conta.tokenVersion || !(await this.sessaoAtiva(payload))) {
         this.logger.debug(`Conexão WebSocket rejeitada (conta inválida/sessão revogada): ${client.id}`);
         client.disconnect(true);
         return;
@@ -97,7 +132,9 @@ export class ColetasGateway implements OnGatewayConnection, OnGatewayDisconnect 
 
       client.data.userId = payload.sub;
       client.data.role = payload.role;
-      this.scheduleExpiry(client, payload.exp);
+      client.data.sid = payload.sid;
+      await client.join(`sessao:${payload.sid}`);
+      this.scheduleExpiry(client, payload);
 
       if (payload.role === Role.USUARIO) {
         await client.join(`usuario:${payload.sub}`);
@@ -178,15 +215,49 @@ export class ColetasGateway implements OnGatewayConnection, OnGatewayDisconnect 
     }
   }
 
-  private scheduleExpiry(client: Socket, exp: number | undefined): void {
-    if (typeof exp !== 'number') return;
-    const ms = Math.min(Math.max(exp * 1000 - Date.now(), 0), MAX_TIMEOUT_MS);
+  /** Derruba os sockets de uma única sessão (logout deste dispositivo). */
+  disconnectSession(sid: string): void {
+    if (!this.server) return;
+    this.server.in(`sessao:${sid}`).disconnectSockets(true);
+  }
+
+  private async sessaoAtiva(payload: JwtPayload): Promise<boolean> {
+    return !!payload.sid && this.sessaoService.estaAtiva(payload.sid, papelDoRole(payload.role), payload.sub);
+  }
+
+  /**
+   * Ao expirar o access token, o socket não é derrubado se a sessão no servidor ainda estiver
+   * ativa (e a conta não teve `tokenVersion` alterado): revalida e reagenda pelo TTL do access
+   * token. Sessão revogada/expirada → desconecta. Logout e revogações derrubam na hora.
+   */
+  private scheduleExpiry(client: Socket, payload: JwtPayload, delayMs?: number): void {
+    const ms =
+      delayMs ??
+      (typeof payload.exp === 'number' ? Math.min(Math.max(payload.exp * 1000 - Date.now(), 0), MAX_TIMEOUT_MS) : 0);
     const timer = setTimeout(() => {
       this.expiryTimers.delete(client.id);
-      client.disconnect(true);
+      void this.revalidar(client, payload);
     }, ms);
     timer.unref?.();
     this.expiryTimers.set(client.id, timer);
+  }
+
+  private async revalidar(client: Socket, payload: JwtPayload): Promise<void> {
+    if (client.disconnected) return;
+    try {
+      const repo = payload.role === Role.USUARIO ? this.usuarioRepository : this.catadorRepository;
+      const conta = await (repo as Repository<Usuario | Catador>).findOne({
+        where: { id: payload.sub },
+        select: ['id', 'tokenVersion'],
+      });
+      if (conta && conta.tokenVersion === payload.tv && (await this.sessaoAtiva(payload))) {
+        if (!client.disconnected) this.scheduleExpiry(client, payload, resolveCookieSettings().accessTtlMs);
+        return;
+      }
+    } catch (err) {
+      this.logger.warn(`Falha ao revalidar sessão do socket ${client.id}: ${(err as Error).message}`);
+    }
+    client.disconnect(true);
   }
 
   @SubscribeMessage('catador:localizacao')
@@ -291,17 +362,19 @@ export class ColetasGateway implements OnGatewayConnection, OnGatewayDisconnect 
     this.server.to('catadores:online').emit(event, payload);
   }
 
-  private extractToken(client: Socket): string | null {
+  /** Token explícito (`auth.token`/`Authorization`, clientes de API) ou cookie HttpOnly do escopo `user` (SPA). */
+  private extractToken(client: Socket): { token: string; viaCookie: boolean } | null {
     const authToken = client.handshake.auth?.token;
     if (typeof authToken === 'string' && authToken.trim()) {
-      return authToken.replace(/^Bearer\s+/i, '').trim();
+      return { token: authToken.replace(/^Bearer\s+/i, '').trim(), viaCookie: false };
     }
 
     const headerAuth = client.handshake.headers?.authorization;
     if (typeof headerAuth === 'string' && headerAuth.trim()) {
-      return headerAuth.replace(/^Bearer\s+/i, '').trim();
+      return { token: headerAuth.replace(/^Bearer\s+/i, '').trim(), viaCookie: false };
     }
 
-    return null;
+    const cookie = parseCookies(client.handshake.headers?.cookie)[cookieNames('user', resolveCookieSettings().secure).access];
+    return cookie ? { token: cookie, viaCookie: true } : null;
   }
 }

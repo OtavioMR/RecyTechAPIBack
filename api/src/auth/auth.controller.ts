@@ -1,4 +1,5 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { STRICT_THROTTLE } from '../common/throttle.constants';
@@ -9,6 +10,36 @@ import { LoginCatadorDto } from './dto/loginCatador.dto';
 import { LoginUsuarioDto } from './dto/loginUsuario.dto';
 import type { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 import { JwtAuthGuard } from './jwt-auth.guard';
+import { TokensSessao } from './auth.service';
+import { extrairAccessToken } from './jwt.strategy';
+import {
+  AUTH_SCOPE_HEADER,
+  type AuthScope,
+  clearSessionCookies,
+  cookieNames,
+  parseCookies,
+  parseScope,
+  resolveCookieSettings,
+  setSessionCookies,
+} from './sessao/auth-cookies';
+
+/** Renovação: limite por IP mais folgado que o login (várias abas/usuários atrás de NAT). */
+const REFRESH_THROTTLE = {
+  default: {
+    limit: () => (process.env.NODE_ENV === 'test' && process.env.E2E_THROTTLE_STRICT !== 'true' ? 10_000 : 30),
+    ttl: 60_000,
+  },
+} as const;
+
+/**
+ * Grava os cookies HttpOnly da sessão. Para o SPA (`X-Auth-Scope` presente) os tokens
+ * nunca aparecem no corpo; clientes de API/Swagger recebem `access_token` (contrato anterior).
+ */
+function responderLogin<T extends { tokens: TokensSessao }>(req: Request, res: Response, scope: AuthScope, result: T) {
+  const { tokens, ...dados } = result;
+  setSessionCookies(res, scope, resolveCookieSettings(), tokens);
+  return parseScope(req.headers[AUTH_SCOPE_HEADER]) ? dados : { access_token: tokens.accessToken, ...dados };
+}
 
 /**
  * Controller de autenticação (login de moradores/catadores e consulta do usuário autenticado).
@@ -32,8 +63,8 @@ export class AuthController {
   @ApiResponse({ status: 400, description: 'Payload inválido.' })
   @ApiResponse({ status: 401, description: 'Credenciais inválidas.' })
   @ApiResponse({ status: 429, description: 'Muitas tentativas de login.' })
-  async loginUsuario(@Body() dto: LoginUsuarioDto) {
-    return this.authService.loginUsuario(dto.email, dto.senha);
+  async loginUsuario(@Body() dto: LoginUsuarioDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return responderLogin(req, res, 'user', await this.authService.loginUsuario(dto.email, dto.senha));
   }
 
   /**
@@ -49,8 +80,8 @@ export class AuthController {
   @ApiResponse({ status: 200, description: 'Login realizado com sucesso.' })
   @ApiResponse({ status: 401, description: 'Credenciais inválidas.' })
   @ApiResponse({ status: 429, description: 'Muitas tentativas de login.' })
-  async loginCatador(@Body() dto: LoginCatadorDto) {
-    return this.authService.loginCatador(dto.email, dto.senha);
+  async loginCatador(@Body() dto: LoginCatadorDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return responderLogin(req, res, 'user', await this.authService.loginCatador(dto.email, dto.senha));
   }
 
   /**
@@ -65,27 +96,85 @@ export class AuthController {
   })
   @ApiResponse({ status: 200, description: 'Login realizado com sucesso.' })
   @ApiResponse({ status: 401, description: 'Credenciais inválidas.' })
-  async loginAdmin(@Body() dto: LoginAdminDto) {
-    return this.authService.loginAdmin(dto.email, dto.senha);
+  async loginAdmin(@Body() dto: LoginAdminDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return responderLogin(req, res, 'admin', await this.authService.loginAdmin(dto.email, dto.senha));
   }
 
   /**
-   * Encerra a sessão no servidor: invalida todos os tokens emitidos para a conta.
+   * Renova a sessão a partir do cookie de refresh do escopo (`X-Auth-Scope`), rotacionando-o.
    */
-  @UseGuards(JwtAuthGuard)
+  @Post('refresh')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Throttle(REFRESH_THROTTLE)
+  @ApiOperation({
+    summary: 'Renovar sessão (cookie HttpOnly)',
+    description:
+      'Usa o refresh token do cookie HttpOnly do escopo `X-Auth-Scope` (`user` | `admin`), emite novo access token em cookie e rotaciona o refresh token. Reuso de refresh token já rotacionado revoga a sessão.',
+  })
+  @ApiResponse({ status: 204, description: 'Sessão renovada (cookies atualizados).' })
+  @ApiResponse({ status: 401, description: 'Sessão ausente, expirada, revogada ou reutilizada.' })
+  async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
+    const settings = resolveCookieSettings();
+    const scope = parseScope(req.headers[AUTH_SCOPE_HEADER]) ?? 'user';
+    const refreshToken = parseCookies(req.headers.cookie)[cookieNames(scope, settings.secure).refresh];
+    if (!refreshToken) {
+      throw new UnauthorizedException('Sessão ausente.');
+    }
+    try {
+      setSessionCookies(res, scope, settings, await this.authService.refresh(refreshToken, scope));
+    } catch (err) {
+      clearSessionCookies(res, scope, settings);
+      throw err;
+    }
+  }
+
+  /**
+   * Encerra a sessão atual no servidor (access token e/ou cookie de refresh) e limpa os cookies.
+   */
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
   @SkipThrottle()
   @ApiBearerAuth('access-token')
   @ApiOperation({
-    summary: 'Logout (revoga os tokens da conta)',
+    summary: 'Logout (revoga a sessão atual)',
     description:
-      'Incrementa a versão da sessão da conta autenticada (morador, catador ou administrador), invalidando todos os tokens emitidos e derrubando as conexões WebSocket.',
+      'Revoga no servidor a sessão do access token (Bearer ou cookie) e do refresh token do escopo, mesmo com o access token expirado, derrubando os WebSockets dessa sessão e limpando os cookies.',
   })
   @ApiResponse({ status: 204, description: 'Sessão encerrada.' })
+  @ApiResponse({ status: 401, description: 'Nenhuma sessão válida informada.' })
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
+    const settings = resolveCookieSettings();
+    const scope = parseScope(req.headers[AUTH_SCOPE_HEADER]) ?? 'user';
+    const accessToken = extrairAccessToken(req, settings.secure);
+    const refreshToken = parseCookies(req.headers.cookie)[cookieNames(scope, settings.secure).refresh] ?? null;
+    clearSessionCookies(res, scope, settings);
+    const revogou = await this.authService.logoutSessao(accessToken, refreshToken);
+    if (!revogou) {
+      throw new UnauthorizedException('Nenhuma sessão válida informada.');
+    }
+  }
+
+  /**
+   * Encerra todas as sessões da conta em todos os dispositivos.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Post('logout-all')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @SkipThrottle()
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Logout global (todas as sessões)',
+    description: 'Incrementa a versão da sessão da conta, revoga todas as sessões e derruba todos os WebSockets.',
+  })
+  @ApiResponse({ status: 204, description: 'Todas as sessões encerradas.' })
   @ApiResponse({ status: 401, description: 'Token ausente ou inválido.' })
-  async logout(@CurrentUser() user: AuthenticatedUser): Promise<void> {
-    await this.authService.logout(user);
+  async logoutAll(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
+    await this.authService.logoutTodas(user);
+    clearSessionCookies(res, parseScope(req.headers[AUTH_SCOPE_HEADER]) ?? 'user', resolveCookieSettings());
   }
 
   /**
@@ -102,6 +191,8 @@ export class AuthController {
   @ApiResponse({ status: 200, description: 'Dados do usuário autenticado.' })
   @ApiResponse({ status: 401, description: 'Token ausente ou inválido.' })
   me(@CurrentUser() user: AuthenticatedUser) {
-    return user;
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { sessaoId, ...perfil } = user;
+    return perfil;
   }
 }

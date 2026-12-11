@@ -13,4 +13,6 @@ export interface AuthenticatedUser {
   avatarUrl?: string | null;
   adminNivel?: AdminLevel;
   permissoes?: AdminPermission[];
+  /** Sessão (`sid`) do access token que autenticou a requisição. */
+  sessaoId?: string;
 }

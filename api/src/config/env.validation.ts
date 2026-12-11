@@ -47,6 +47,38 @@ export function validateEnv(config: Record<string, unknown>): Record<string, unk
     }
   }
 
+  // Sessão por cookie HttpOnly (REC-07)
+  const cookieSecure = str(config.COOKIE_SECURE).trim().toLowerCase();
+  if (cookieSecure !== '' && cookieSecure !== 'true' && cookieSecure !== 'false') {
+    throw new Error('COOKIE_SECURE deve ser "true" ou "false".');
+  }
+  const secure = cookieSecure === '' ? isProd : cookieSecure === 'true';
+  if (isProd && !secure) {
+    throw new Error('COOKIE_SECURE=false não é permitido em produção (cookies de sessão exigem HTTPS).');
+  }
+  const sameSite = str(config.COOKIE_SAMESITE).trim().toLowerCase();
+  if (sameSite !== '' && !['strict', 'lax', 'none'].includes(sameSite)) {
+    throw new Error('COOKIE_SAMESITE deve ser strict, lax ou none.');
+  }
+  if (sameSite === 'none' && !secure) {
+    throw new Error('COOKIE_SAMESITE=none exige COOKIE_SECURE=true.');
+  }
+  const expiresIn = str(config.JWT_EXPIRES_IN).trim();
+  if (expiresIn !== '') {
+    const m = /^(\d+)\s*([smhd]?)$/i.exec(expiresIn);
+    if (!m) throw new Error('JWT_EXPIRES_IN deve ser um número com unidade s, m, h ou d (ex.: 15m).');
+    const mult: Record<string, number> = { '': 1, s: 1, m: 60, h: 3600, d: 86400 };
+    if (isProd && Number(m[1]) * mult[m[2].toLowerCase()] > 3600) {
+      throw new Error('JWT_EXPIRES_IN (access token) não pode passar de 1h em produção; a sessão é renovada por refresh token.');
+    }
+  }
+  for (const key of ['SESSION_TTL_DAYS', 'SESSION_IDLE_DAYS']) {
+    const v = str(config[key]).trim();
+    if (v !== '' && !/^[1-9]\d{0,2}$/.test(v)) {
+      throw new Error(`${key} deve ser um inteiro entre 1 e 999.`);
+    }
+  }
+
   const trustProxy = str(config.TRUST_PROXY).trim();
   if (trustProxy !== '' && !/^\d+$/.test(trustProxy)) {
     throw new Error('TRUST_PROXY deve ser um inteiro >= 0 (número de proxies confiáveis).');

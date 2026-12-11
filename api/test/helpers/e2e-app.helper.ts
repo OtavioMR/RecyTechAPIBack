@@ -47,6 +47,8 @@ export async function createE2EApp(): Promise<{ app: INestApplication; dataSourc
 export async function limparBancoE2E(dataSource: DataSource): Promise<void> {
   await dataSource.query(`
     TRUNCATE TABLE
+      refresh_tokens,
+      sessoes_auth,
       recusas_pedido,
       itens_pedido,
       pedidos,
