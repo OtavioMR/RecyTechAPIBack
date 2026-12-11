@@ -1,4 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { NormalizarEmail } from '../../common/transformers/normalizar-email.transform';
 import {
   IsEmail,
   IsOptional,
@@ -27,6 +28,8 @@ export class UpdateDadosUsuarioDto {
 
   @ApiPropertyOptional({ example: 'maria.contato@recytech.com', description: 'Novo e-mail do morador' })
   @ValidateIf((_, v) => v !== undefined)
+  @NormalizarEmail()
   @IsEmail({}, { message: 'Informe um e-mail válido.' })
+  @MaxLength(254)
   emailUsuario?: string;
 }

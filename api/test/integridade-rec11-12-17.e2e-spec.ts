@@ -147,12 +147,13 @@ describe('Integridade — REC-11, REC-12, REC-17 (E2E)', () => {
         ]);
 
         const [linha] = await dataSource.query(`SELECT status, id_catador FROM pedidos WHERE id = $1`, [pedidoId]);
-        // Perdedor: 409 (corrida detectada) ou 400/409 se já enxergou o estado final. Nunca 5xx.
+        // Perdedor: 409 (corrida detectada) ou 400 (já enxergou o estado final e a transição é inválida).
+        // Nunca 5xx.
         if (cancelar.status === 200) {
-          expect(atualizar.status).toBe(409);
+          expect([400, 409]).toContain(atualizar.status);
           expect(linha.status).toBe('cancelado');
         } else {
-          expect(cancelar.status).toBe(409);
+          expect([400, 409]).toContain(cancelar.status);
           expect(atualizar.status).toBe(200);
           expect(linha.status).toBe('a_caminho');
         }

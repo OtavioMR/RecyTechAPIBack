@@ -3,7 +3,8 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { DatabaseExceptionFilter } from './common/filters/database-exception.filter';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { AppThrottlerGuard } from './common/guards/login-throttler.guard';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { UsuarioModule } from './Usuario/usuario.module';
@@ -84,7 +85,7 @@ import { validateEnv } from './config/env.validation';
     AppService,
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: AppThrottlerGuard,
     },
     {
       provide: APP_FILTER,

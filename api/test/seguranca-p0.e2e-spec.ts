@@ -285,7 +285,7 @@ describe('Segurança P0 — REC-01, REC-03, REC-04 e REC-05 (E2E)', () => {
       await request(server)
         .get(`/pedidos/${pedidoId}`)
         .set('Authorization', `Bearer ${tokenOutroMorador}`)
-        .expect(403);
+        .expect(404); // REC-15: pedido de outro morador é indistinguível de inexistente
 
       // REC-05: morador acompanha o pedido sem a localização viva do catador, inclusive após CONCLUIDO
       for (const status of ['a_caminho', 'em_coleta', 'concluido']) {

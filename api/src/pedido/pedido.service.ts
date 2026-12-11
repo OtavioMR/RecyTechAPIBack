@@ -9,6 +9,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { DataSource, In, IsNull, QueryFailedError, Repository } from 'typeorm';
+import { type Paginado, resolverPaginacao } from '../common/dto/paginacao-query.dto';
 import { Role } from '../auth/enums/role.enum';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { Catador } from '../catador/entity/catador.entity';
@@ -26,7 +27,11 @@ import { UpdateStatusPedidoDto } from './dto/update-status-pedido.dto';
 import { Pedido } from './entity/pedido.entity';
 import { RecusaPedido } from './entity/recusa-pedido.entity';
 import { StatusPedido } from './enums/status-pedido.enum';
+import { criarSnapshotEndereco } from './endereco-snapshot';
 import { mascararPedidoParaCatador, removerAvatarDoPedido } from './pedido-privacy.util';
+
+/** REC-19: máximo de pedidos `pendente` simultâneos por morador. */
+export const MAX_PEDIDOS_PENDENTES_POR_MORADOR = 3;
 
 /** SQLSTATE do PostgreSQL para violação de unicidade. */
 const PG_UNIQUE_VIOLATION = '23505';
@@ -80,12 +85,9 @@ export class PedidoService {
       relations: ['usuario'],
     });
 
-    if (!endereco) {
+    // REC-15: endereço inexistente e endereço de outro morador são indistinguíveis (404).
+    if (!endereco || endereco.usuario?.id !== usuarioId) {
       throw new NotFoundException('Endereço de coleta não encontrado.');
-    }
-
-    if (endereco.usuario.id !== usuarioId) {
-      throw new ForbiddenException('Você só pode criar pedidos para seus próprios endereços.');
     }
 
     const tipoIds = dto.itens.map((item) => item.idTipoLixo);
@@ -109,13 +111,41 @@ export class PedidoService {
     const { wave1Km } = getDispatchConfig();
 
     const pedidoId = await this.dataSource.transaction(async (manager) => {
+      // REC-19: serializa as criações do MESMO morador para o limite de pendentes valer sob concorrência.
+      await manager
+        .createQueryBuilder(Usuario, 'usuario')
+        .select('usuario.id')
+        .setLock('pessimistic_write')
+        .where('usuario.id = :usuarioId', { usuarioId })
+        .getOne();
+
+      const pendentes = await manager.count(Pedido, {
+        where: { usuario: { id: usuarioId }, status: StatusPedido.PENDENTE },
+      });
+      if (pendentes >= MAX_PEDIDOS_PENDENTES_POR_MORADOR) {
+        throw new ConflictException(
+          `Você já possui ${MAX_PEDIDOS_PENDENTES_POR_MORADOR} pedidos pendentes. Aguarde o atendimento ou cancele um deles.`,
+        );
+      }
+
+      // REC-23: trava o endereço (impede edição/exclusão concorrente) e grava o snapshot atual.
+      const enderecoAtual = await manager
+        .createQueryBuilder(EnderecoUsuario, 'endereco')
+        .setLock('pessimistic_read')
+        .where('endereco.id = :enderecoId', { enderecoId: endereco.id })
+        .getOne();
+      if (!enderecoAtual) {
+        throw new NotFoundException('Endereço de coleta não encontrado.');
+      }
+
       const novoPedido = manager.create(Pedido, {
         status: StatusPedido.PENDENTE,
         observacao: dto.observacao ?? null,
         raioAtualKm: wave1Km,
         ultimaExpansaoEm: null,
         usuario: { id: usuarioId } as Usuario,
-        endereco,
+        endereco: enderecoAtual,
+        enderecoSnapshot: criarSnapshotEndereco(enderecoAtual),
       });
 
       const pedidoSalvo = await manager.save(Pedido, novoPedido);
@@ -140,7 +170,12 @@ export class PedidoService {
   /**
    * Lista os pedidos criados pelo Morador ou aceitos pelo Catador autenticado.
    */
-  async findMeusPedidos(user: AuthenticatedUser, status?: StatusPedido): Promise<Pedido[]> {
+  async findMeusPedidos(
+    user: AuthenticatedUser,
+    status?: StatusPedido,
+    paginacao: { page?: number; limit?: number } = {},
+  ): Promise<Paginado<Pedido>> {
+    const { skip, take } = resolverPaginacao(paginacao);
     const qb = this.pedidoRepository
       .createQueryBuilder('pedido')
       .withDeleted()
@@ -161,8 +196,13 @@ export class PedidoService {
       qb.andWhere('pedido.status = :status', { status });
     }
 
-    const pedidos = await qb.orderBy('pedido.criadoEm', 'DESC').getMany();
-    return pedidos.map((p) => removerAvatarDoPedido(p));
+    const [pedidos, total] = await qb
+      .orderBy('pedido.criadoEm', 'DESC')
+      .addOrderBy('pedido.id', 'DESC')
+      .skip(skip)
+      .take(take)
+      .getManyAndCount();
+    return { itens: pedidos.map((p) => removerAvatarDoPedido(p)), total };
   }
 
   /**
@@ -171,11 +211,12 @@ export class PedidoService {
    */
   async findDisponiveisParaCatador(
     catadorId: number,
-  ): Promise<PedidoDisponivel[]> {
+    paginacao: { page?: number; limit?: number } = {},
+  ): Promise<Paginado<PedidoDisponivel>> {
     const contexto = await this.carregarContextoCatador(catadorId);
     if (!contexto) {
       // Sem localização, telefone ou veículo: nenhuma coleta é exibida.
-      return [];
+      return { itens: [], total: 0 };
     }
 
     const pedidos = await this.pedidoRepository
@@ -225,7 +266,9 @@ export class PedidoService {
       return new Date(a.criadoEm).getTime() - new Date(b.criadoEm).getTime();
     });
 
-    return resultados;
+    // O filtro por raio é em memória: a paginação é aplicada sobre o resultado já ordenado.
+    const { skip, take } = resolverPaginacao(paginacao);
+    return { itens: resultados.slice(skip, skip + take), total: resultados.length };
   }
 
   /**
@@ -236,7 +279,8 @@ export class PedidoService {
 
     if (user.role === Role.USUARIO) {
       if (pedido.usuario.id !== user.id) {
-        throw new ForbiddenException('Você não tem permissão para visualizar este pedido.');
+        // REC-15: pedido de outro morador é indistinguível de pedido inexistente.
+        throw new NotFoundException('Pedido de coleta não encontrado.');
       }
       return removerAvatarDoPedido(pedido);
     }
@@ -434,9 +478,8 @@ export class PedidoService {
     const pedido = await this.findByIdInternal(id);
 
     if (!pedido.catador || pedido.catador.id !== catadorId) {
-      throw new ForbiddenException(
-        'Apenas o catador responsável por esta coleta pode atualizar o status.',
-      );
+      // REC-15: não revela a existência de coletas de outros catadores.
+      throw new NotFoundException('Pedido de coleta não encontrado.');
     }
 
     const statusAtual = pedido.status;
@@ -550,7 +593,7 @@ export class PedidoService {
     const pedido = await this.findByIdInternal(id);
 
     if (pedido.usuario.id !== usuarioId) {
-      throw new ForbiddenException('Você só pode cancelar seus próprios pedidos.');
+      throw new NotFoundException('Pedido de coleta não encontrado.');
     }
 
     // REC-11: trava a linha, captura o catador vigente (para notificá-lo) e cancela com UPDATE condicional.

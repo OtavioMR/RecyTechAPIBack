@@ -10,8 +10,10 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { instanceToPlain } from 'class-transformer';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { STRICT_THROTTLE } from '../common/throttle.constants';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '../auth/enums/role.enum';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -33,6 +35,7 @@ export class CatadorController {
   constructor(private readonly catadorService: CatadorService) {}
 
   @Post()
+  @Throttle(STRICT_THROTTLE)
   @ApiOperation({
     summary: 'Cadastrar novo catador',
     description: 'Cria uma conta de catador parceiro com nome, usuário, e-mail e senha.',
@@ -40,6 +43,7 @@ export class CatadorController {
   @ApiResponse({ status: 201, description: 'Catador cadastrado com sucesso.' })
   @ApiResponse({ status: 400, description: 'Dados inválidos.' })
   @ApiResponse({ status: 409, description: 'E-mail ou nome de usuário já cadastrado.' })
+  @ApiResponse({ status: 429, description: 'Muitas tentativas de cadastro.' })
   create(@Body() dto: CreateCatadorDto) {
     return this.catadorService.create(dto);
   }

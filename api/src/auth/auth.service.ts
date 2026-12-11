@@ -11,6 +11,16 @@ import { Role } from './enums/role.enum';
 import type { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 
 /**
+ * REC-15: hash bcrypt (custo 12) de uma senha inexistente. Quando a conta não existe ou está
+ * inativa, a senha informada é comparada contra ele para que o tempo de resposta seja o mesmo
+ * de uma conta real com senha errada (evita enumeração de contas por timing).
+ */
+const DUMMY_HASH = '$2b$12$5oJdqGUcdEdO7xAU/ZI6p.Npql5auAQSvQv470cIuPvYqgzQKOSDO';
+
+/** Mensagem única para qualquer falha de credencial (não revela se a conta existe). */
+const CREDENCIAIS_INVALIDAS = 'Credenciais inválidas';
+
+/**
  * Serviço de autenticação JWT para Moradores (`usuario`) e Catadores (`catador`).
  * Unifica mensagens de erro em `401 Unauthorized` para impedir enumeração de contas.
  */
@@ -30,13 +40,10 @@ export class AuthService {
   async loginUsuario(email: string, senha: string) {
     const dadosUsuario = await this.usuarioService.findByEmailWithPassword(email);
 
-    if (!dadosUsuario || !dadosUsuario.usuario) {
-      throw new UnauthorizedException('Credenciais inválidas');
-    }
-
-    const senhaValida = await bcrypt.compare(senha, dadosUsuario.usuario.senha);
-    if (!senhaValida) {
-      throw new UnauthorizedException('Credenciais inválidas');
+    const hash = dadosUsuario?.usuario?.senha ?? DUMMY_HASH;
+    const senhaValida = await bcrypt.compare(senha, hash);
+    if (!dadosUsuario?.usuario || !senhaValida) {
+      throw new UnauthorizedException(CREDENCIAIS_INVALIDAS);
     }
 
     const payload = {
@@ -66,13 +73,10 @@ export class AuthService {
   async loginCatador(email: string, senha: string) {
     const dadosCatador = await this.catadorService.findByEmailWithPassword(email);
 
-    if (!dadosCatador || !dadosCatador.catador) {
-      throw new UnauthorizedException('Credenciais inválidas');
-    }
-
-    const senhaValida = await bcrypt.compare(senha, dadosCatador.catador.senha);
-    if (!senhaValida) {
-      throw new UnauthorizedException('Credenciais inválidas');
+    const hash = dadosCatador?.catador?.senha ?? DUMMY_HASH;
+    const senhaValida = await bcrypt.compare(senha, hash);
+    if (!dadosCatador?.catador || !senhaValida) {
+      throw new UnauthorizedException(CREDENCIAIS_INVALIDAS);
     }
 
     const payload = {
@@ -100,13 +104,10 @@ export class AuthService {
   async loginAdmin(email: string, senha: string) {
     const admin = await this.adminService.findByEmailWithPassword(email);
 
-    if (!admin || !admin.ativo) {
-      throw new UnauthorizedException('Credenciais inválidas');
-    }
-
-    const senhaValida = await bcrypt.compare(senha, admin.senha);
-    if (!senhaValida) {
-      throw new UnauthorizedException('Credenciais inválidas');
+    const contaAtiva = !!admin && admin.ativo;
+    const senhaValida = await bcrypt.compare(senha, contaAtiva ? admin.senha : DUMMY_HASH);
+    if (!contaAtiva || !senhaValida) {
+      throw new UnauthorizedException(CREDENCIAIS_INVALIDAS);
     }
 
     const role = admin.nivel === AdminLevel.SUPER_ADMIN ? Role.SUPER_ADMIN : Role.ADMIN;

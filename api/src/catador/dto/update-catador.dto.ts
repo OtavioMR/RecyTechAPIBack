@@ -7,6 +7,7 @@ import {
   MinLength,
   ValidateIf,
 } from 'class-validator';
+import { NormalizarEmail } from '../../common/transformers/normalizar-email.transform';
 import { IsAvatarDataUrl } from '../../common/validators/avatar-data-url.validator';
 
 /**
@@ -21,14 +22,16 @@ export class UpdateCatadorDto {
 
   @ApiPropertyOptional({ example: 'carlos.novo@recytech.com' })
   @ValidateIf((_, v) => v !== undefined)
+  @NormalizarEmail()
   @IsEmail({}, { message: 'Informe um e-mail válido.' })
+  @MaxLength(254)
   email?: string;
 
-  @ApiPropertyOptional({ example: 'NovaSenha@123', description: 'Nova senha (mínimo 6 caracteres)' })
+  @ApiPropertyOptional({ example: 'NovaSenha@123', description: 'Nova senha (8 a 72 caracteres)' })
   @ValidateIf((_, v) => v !== undefined)
   @IsString()
-  @MinLength(6, { message: 'A senha deve ter pelo menos 6 caracteres.' })
-  @MaxLength(100)
+  @MinLength(8, { message: 'A senha deve ter pelo menos 8 caracteres.' })
+  @MaxLength(72, { message: 'A senha deve ter no máximo 72 caracteres.' })
   senha?: string;
 
   @ApiPropertyOptional({ description: 'Senha atual (obrigatória ao alterar senha ou e-mail)' })

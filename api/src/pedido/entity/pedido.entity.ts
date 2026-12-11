@@ -1,4 +1,6 @@
+import { Exclude } from 'class-transformer';
 import {
+  AfterLoad,
   Column,
   CreateDateColumn,
   DeleteDateColumn,
@@ -14,6 +16,7 @@ import { EnderecoUsuario } from '../../endereco-usuario/entity/endereco-usuario.
 import { ItemPedido } from '../../item-pedido/entity/itemPedido.entity';
 import { Usuario } from '../../Usuario/entity/usuario.entity';
 import { StatusPedido } from '../enums/status-pedido.enum';
+import type { EnderecoSnapshot } from '../endereco-snapshot';
 import { RecusaPedido } from './recusa-pedido.entity';
 
 /**
@@ -68,6 +71,14 @@ export class Pedido {
   @JoinColumn({ name: 'id_endereco' })
   endereco: EnderecoUsuario;
 
+  /**
+   * REC-23: snapshot do endereço gravado na criação. Quando presente, `endereco` é substituído
+   * por ele ao carregar o pedido; pedidos antigos (`null`) continuam usando a relação.
+   */
+  @Exclude()
+  @Column({ name: 'endereco_snapshot', type: 'jsonb', nullable: true })
+  enderecoSnapshot: EnderecoSnapshot | null;
+
   @OneToMany(() => ItemPedido, (itemPedido) => itemPedido.pedido, { cascade: true })
   itens: ItemPedido[];
 
@@ -76,4 +87,14 @@ export class Pedido {
 
   @DeleteDateColumn({ name: 'deleted_at', nullable: true })
   deletedAt: Date | null;
+
+  /** Leituras do pedido passam a refletir o endereço como era na criação (REC-23). */
+  @AfterLoad()
+  protected aplicarSnapshotEndereco(): void {
+    if (this.enderecoSnapshot) {
+      this.endereco = Object.assign(new EnderecoUsuario(), this.enderecoSnapshot, {
+        deletedAt: null,
+      });
+    }
+  }
 }

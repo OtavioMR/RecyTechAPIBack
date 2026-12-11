@@ -49,6 +49,8 @@ export function configureApp(app: NestExpressApplication): void {
     origin: corsOrigin,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     allowedHeaders: 'Content-Type, Accept, Authorization',
+    // REC-18: o front lê o total das listagens paginadas neste header.
+    exposedHeaders: ['X-Total-Count'],
   });
 
   // Socket.IO com a mesma política de origens do CORS HTTP (REC-10)

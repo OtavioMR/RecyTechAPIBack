@@ -8,10 +8,12 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { DataSource, In, IsNull, Repository } from 'typeorm';
+import { DataSource, ILike, In, IsNull, Repository } from 'typeorm';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { Role } from '../auth/enums/role.enum';
 import { assertSenhaAtual } from '../auth/senha-atual.util';
+import { type Paginacao, type Paginado, resolverPaginacao } from '../common/dto/paginacao-query.dto';
+import { escaparLike, termoLikeContem } from '../common/util/like.util';
 import { ColetasGateway } from '../realtime/coletas.gateway';
 import { DespachoService } from '../realtime/despacho.service';
 import { getDispatchConfig } from '../realtime/geo.util';
@@ -49,6 +51,12 @@ import {
 } from './enums/admin-permission.enum';
 
 const SALT_ROUNDS = 12;
+
+/** Opções das listagens administrativas (REC-18). */
+export interface ListagemAdminOpcoes extends Paginacao {
+  busca?: string;
+  incluirRemovidos?: boolean;
+}
 
 @Injectable()
 export class AdminService {
@@ -215,7 +223,11 @@ export class AdminService {
     };
   }
 
-  async listUsuarios(busca?: string, incluirRemovidos = false): Promise<Usuario[]> {
+  async listUsuarios(
+    opts: ListagemAdminOpcoes = {},
+  ): Promise<Paginado<Usuario>> {
+    const { busca, incluirRemovidos = false } = opts;
+    const { skip, take } = resolverPaginacao(opts);
     const qb = this.usuarioRepository
       .createQueryBuilder('usuario')
       .leftJoinAndSelect('usuario.dadosUsuario', 'dadosUsuario')
@@ -227,14 +239,16 @@ export class AdminService {
     }
 
     if (busca && busca.trim()) {
-      const term = `%${busca.trim().toLowerCase()}%`;
+      // REC-18: curingas do LIKE escapados (a busca é sempre literal).
+      const term = termoLikeContem(busca);
       qb.andWhere(
-        '(LOWER(usuario.nomeCompleto) LIKE :term OR LOWER(dadosUsuario.emailUsuario) LIKE :term)',
+        "(LOWER(usuario.nomeCompleto) LIKE :term ESCAPE '\\' OR LOWER(dadosUsuario.emailUsuario) LIKE :term ESCAPE '\\')",
         { term },
       );
     }
 
-    return qb.getMany();
+    const [itens, total] = await qb.skip(skip).take(take).getManyAndCount();
+    return { itens, total };
   }
 
   async getUsuario(id: number, incluirRemovidos = false): Promise<Usuario> {
@@ -294,10 +308,10 @@ export class AdminService {
       await manager.save(Usuario, usuario);
 
       if (usuario.dadosUsuario) {
-        if (dto.email && dto.email !== usuario.dadosUsuario.emailUsuario) {
+        if (dto.email && dto.email.trim().toLowerCase() !== usuario.dadosUsuario.emailUsuario?.toLowerCase()) {
           const emailNorm = dto.email.trim().toLowerCase();
           const dupEmail = await this.dadosUsuarioRepository.findOne({
-            where: { emailUsuario: emailNorm },
+            where: { emailUsuario: ILike(escaparLike(emailNorm)) },
           });
           if (dupEmail && dupEmail.id !== usuario.dadosUsuario.id) {
             throw new ConflictException('E-mail já está em uso por outro morador.');
@@ -406,18 +420,39 @@ export class AdminService {
     return this.getUsuario(id);
   }
 
-  async listEnderecos(incluirRemovidos = false): Promise<EnderecoUsuario[]> {
-    return this.enderecoRepository.find({
+  async listEnderecos(opts: ListagemAdminOpcoes = {}): Promise<Paginado<EnderecoUsuario>> {
+    const { skip, take } = resolverPaginacao(opts);
+    const [itens, total] = await this.enderecoRepository.findAndCount({
       relations: ['usuario'],
       order: { id: 'DESC' },
-      withDeleted: incluirRemovidos,
+      withDeleted: opts.incluirRemovidos ?? false,
+      skip,
+      take,
     });
+    return { itens, total };
   }
 
   async removeEndereco(id: number): Promise<void> {
     const endereco = await this.enderecoRepository.findOne({ where: { id } });
     if (!endereco) {
       throw new NotFoundException('Endereço não encontrado.');
+    }
+    // REC-23: mesmo regra do morador — endereço de pedido em andamento não pode ser removido.
+    const emUso = await this.pedidoRepository.count({
+      where: {
+        endereco: { id },
+        status: In([
+          StatusPedido.PENDENTE,
+          StatusPedido.ACEITO,
+          StatusPedido.A_CAMINHO,
+          StatusPedido.EM_COLETA,
+        ]),
+      },
+    });
+    if (emUso > 0) {
+      throw new ConflictException(
+        'Este endereço está vinculado a um pedido de coleta em andamento e não pode ser removido.',
+      );
     }
     await this.enderecoRepository.softRemove(endereco);
   }
@@ -449,7 +484,9 @@ export class AdminService {
     return restaurado;
   }
 
-  async listCatadores(busca?: string, incluirRemovidos = false): Promise<Catador[]> {
+  async listCatadores(opts: ListagemAdminOpcoes = {}): Promise<Paginado<Catador>> {
+    const { busca, incluirRemovidos = false } = opts;
+    const { skip, take } = resolverPaginacao(opts);
     const qb = this.catadorRepository
       .createQueryBuilder('catador')
       .leftJoinAndSelect('catador.dadosCatador', 'dadosCatador')
@@ -461,14 +498,15 @@ export class AdminService {
     }
 
     if (busca && busca.trim()) {
-      const term = `%${busca.trim().toLowerCase()}%`;
+      const term = termoLikeContem(busca);
       qb.andWhere(
-        '(LOWER(catador.nomeCompleto) LIKE :term OR LOWER(dadosCatador.email) LIKE :term)',
+        "(LOWER(catador.nomeCompleto) LIKE :term ESCAPE '\\' OR LOWER(dadosCatador.email) LIKE :term ESCAPE '\\')",
         { term },
       );
     }
 
-    return qb.getMany();
+    const [itens, total] = await qb.skip(skip).take(take).getManyAndCount();
+    return { itens, total };
   }
 
   async getCatador(id: number, incluirRemovidos = false): Promise<Catador> {
@@ -522,10 +560,10 @@ export class AdminService {
       await manager.save(Catador, catador);
 
       if (catador.dadosCatador) {
-        if (dto.email && dto.email !== catador.dadosCatador.email) {
+        if (dto.email && dto.email.trim().toLowerCase() !== catador.dadosCatador.email?.toLowerCase()) {
           const emailNorm = dto.email.trim().toLowerCase();
           const dupEmail = await this.dadosCatadorRepository.findOne({
-            where: { email: emailNorm },
+            where: { email: ILike(escaparLike(emailNorm)) },
           });
           if (dupEmail && dupEmail.id !== catador.dadosCatador.id) {
             throw new ConflictException('E-mail já está em uso por outro catador.');
@@ -636,12 +674,16 @@ export class AdminService {
     return this.getCatador(id);
   }
 
-  async listVeiculos(incluirRemovidos = false): Promise<VeiculoCatador[]> {
-    return this.veiculoRepository.find({
+  async listVeiculos(opts: ListagemAdminOpcoes = {}): Promise<Paginado<VeiculoCatador>> {
+    const { skip, take } = resolverPaginacao(opts);
+    const [itens, total] = await this.veiculoRepository.findAndCount({
       relations: ['catador'],
       order: { id: 'DESC' },
-      withDeleted: incluirRemovidos,
+      withDeleted: opts.incluirRemovidos ?? false,
+      skip,
+      take,
     });
+    return { itens, total };
   }
 
   async removeVeiculo(id: number): Promise<void> {
@@ -688,7 +730,12 @@ export class AdminService {
     return restaurado;
   }
 
-  async listPedidos(status?: StatusPedido, incluirRemovidos = false): Promise<Pedido[]> {
+  async listPedidos(
+    status?: StatusPedido,
+    incluirRemovidos = false,
+    paginacao: Paginacao = {},
+  ): Promise<Paginado<Pedido>> {
+    const { skip, take } = resolverPaginacao(paginacao);
     const qb = this.pedidoRepository
       .createQueryBuilder('pedido')
       .withDeleted()
@@ -699,7 +746,8 @@ export class AdminService {
       .leftJoinAndSelect('pedido.endereco', 'endereco')
       .leftJoinAndSelect('pedido.itens', 'itens')
       .leftJoinAndSelect('itens.tipoLixo', 'tipoLixo')
-      .orderBy('pedido.criadoEm', 'DESC');
+      .orderBy('pedido.criadoEm', 'DESC')
+      .addOrderBy('pedido.id', 'DESC');
 
     if (!incluirRemovidos) {
       qb.andWhere('pedido.deletedAt IS NULL');
@@ -709,8 +757,8 @@ export class AdminService {
       qb.andWhere('pedido.status = :status', { status });
     }
 
-    const pedidos = await qb.getMany();
-    return pedidos.map((p) => removerAvatarDoPedido(p));
+    const [pedidos, total] = await qb.skip(skip).take(take).getManyAndCount();
+    return { itens: pedidos.map((p) => removerAvatarDoPedido(p)), total };
   }
 
   async getPedido(id: number, incluirRemovidos = false): Promise<Pedido> {
@@ -889,11 +937,15 @@ export class AdminService {
     return this.getPedido(id);
   }
 
-  async listTiposLixo(incluirRemovidos = false): Promise<TipoLixo[]> {
-    return this.tipoLixoRepository.find({
+  async listTiposLixo(opts: ListagemAdminOpcoes = {}): Promise<Paginado<TipoLixo>> {
+    const { skip, take } = resolverPaginacao(opts);
+    const [itens, total] = await this.tipoLixoRepository.findAndCount({
       order: { id: 'ASC' },
-      withDeleted: incluirRemovidos,
+      withDeleted: opts.incluirRemovidos ?? false,
+      skip,
+      take,
     });
+    return { itens, total };
   }
 
   async createTipoLixo(dto: CreateTipoLixoDto): Promise<TipoLixo> {
@@ -988,11 +1040,15 @@ export class AdminService {
     return restaurado;
   }
 
-  async listAdmins(incluirRemovidos = false): Promise<Administrador[]> {
-    return this.adminRepository.find({
+  async listAdmins(opts: ListagemAdminOpcoes = {}): Promise<Paginado<Administrador>> {
+    const { skip, take } = resolverPaginacao(opts);
+    const [itens, total] = await this.adminRepository.findAndCount({
       order: { id: 'ASC' },
-      withDeleted: incluirRemovidos,
+      withDeleted: opts.incluirRemovidos ?? false,
+      skip,
+      take,
     });
+    return { itens, total };
   }
 
   async createAdmin(dto: CreateAdminDto, actor: AuthenticatedUser): Promise<Administrador> {

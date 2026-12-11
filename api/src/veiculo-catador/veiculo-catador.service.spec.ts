@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { VeiculoCatador } from './entity/veiculo.entity';
@@ -40,9 +40,9 @@ describe('VeiculoCatadorService', () => {
     ).rejects.toThrow(ConflictException);
   });
 
-  it('deve bloquear acesso a veículo de outro catador', async () => {
+  it('deve responder 404 (e não 403) para veículo de outro catador', async () => {
     mockRepo.findOne.mockResolvedValue({ id: 10, catador: { id: 99 } });
-    await expect(service.findOneByOwner(10, 3)).rejects.toThrow(ForbiddenException);
+    await expect(service.findOneByOwner(10, 3)).rejects.toThrow(NotFoundException);
   });
 
   it('deve realizar soft delete ao remover veículo do catador', async () => {

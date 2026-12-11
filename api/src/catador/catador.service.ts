@@ -1,8 +1,9 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { DataSource, In, IsNull, Repository } from 'typeorm';
+import { DataSource, ILike, In, IsNull, Repository } from 'typeorm';
 import { Role } from '../auth/enums/role.enum';
+import { escaparLike } from '../common/util/like.util';
 import { assertSenhaAtual } from '../auth/senha-atual.util';
 import { DadosCatador } from '../dados-catador/entity/dados-catador.entity';
 import { Pedido } from '../pedido/entity/pedido.entity';
@@ -36,10 +37,9 @@ export class CatadorService {
    * Cadastra um novo Catador e seu registro `DadosCatador` (1:1) em uma única transação.
    */
   async create(dto: CreateCatadorDto) {
-    const emailExistente = await this.dadosCatadorRepository.findOne({
-      where: { email: dto.email },
-    });
-    if (emailExistente) {
+    // REC-16: e-mail sempre normalizado; comparação case-insensitive.
+    const email = dto.email.trim().toLowerCase();
+    if (await this.emailEmUso(email)) {
       throw new ConflictException('Este e-mail já está cadastrado.');
     }
 
@@ -53,7 +53,7 @@ export class CatadorService {
       const catadorSalvo = await manager.save(Catador, novoCatador);
 
       const novosDados = manager.create(DadosCatador, {
-        email: dto.email,
+        email,
         catador: catadorSalvo,
       });
       const dadosSalvos = await manager.save(DadosCatador, novosDados);
@@ -109,8 +109,17 @@ export class CatadorService {
       .createQueryBuilder('dados')
       .innerJoinAndSelect('dados.catador', 'catador')
       .addSelect('catador.senha')
-      .where('dados.email = :email', { email })
+      .where('LOWER(dados.email) = :email', { email: email.trim().toLowerCase() })
       .getOne();
+  }
+
+  /** Existe catador ativo com este e-mail (comparação case-insensitive)? Opcionalmente ignora um registro. */
+  private async emailEmUso(email: string, ignorarDadosId?: number): Promise<boolean> {
+    // ILIKE sem curingas (escapados) == igualdade case-insensitive.
+    const existente = await this.dadosCatadorRepository.findOne({
+      where: { email: ILike(escaparLike(email.trim())) },
+    });
+    return !!existente && existente.id !== ignorarDadosId;
   }
 
   /**
@@ -127,7 +136,8 @@ export class CatadorService {
     }
 
     // REC-09: trocar senha ou e-mail exige a senha atual do titular.
-    const emailMudou = !!dto.email && dto.email !== catador.dadosCatador?.email;
+    const novoEmail = dto.email?.trim().toLowerCase();
+    const emailMudou = !!novoEmail && novoEmail !== catador.dadosCatador?.email?.trim().toLowerCase();
     const credenciaisMudaram = !!dto.senha || emailMudou;
     if (credenciaisMudaram) {
       const { senha: senhaHash } = await this.catadorRepository
@@ -150,14 +160,11 @@ export class CatadorService {
       catador.senha = await bcrypt.hash(dto.senha, SALT_ROUNDS);
     }
 
-    if (dto.email && catador.dadosCatador && dto.email !== catador.dadosCatador.email) {
-      const emailExistente = await this.dadosCatadorRepository.findOne({
-        where: { email: dto.email },
-      });
-      if (emailExistente && emailExistente.id !== catador.dadosCatador.id) {
+    if (novoEmail && catador.dadosCatador && emailMudou) {
+      if (await this.emailEmUso(novoEmail, catador.dadosCatador.id)) {
         throw new ConflictException('Este e-mail já está em uso.');
       }
-      catador.dadosCatador.email = dto.email;
+      catador.dadosCatador.email = novoEmail;
     }
 
     await this.dataSource.transaction(async (manager) => {
@@ -193,6 +200,9 @@ export class CatadorService {
     if (!result.affected) {
       throw new NotFoundException('Catador não encontrado.');
     }
+
+    // REC-20: o despacho usa a posição em memória; sem isso o REST deixava a posição antiga valendo.
+    this.coletasGateway.syncCatadorLocationInMemory(id, dto.latitude, dto.longitude, fonte);
 
     return {
       latitude: dto.latitude,

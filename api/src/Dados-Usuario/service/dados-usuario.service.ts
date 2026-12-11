@@ -1,8 +1,9 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { ILike, Repository } from 'typeorm';
 import { Role } from '../../auth/enums/role.enum';
 import { assertSenhaAtual } from '../../auth/senha-atual.util';
+import { escaparLike } from '../../common/util/like.util';
 import { ColetasGateway } from '../../realtime/coletas.gateway';
 import { Usuario } from '../../Usuario/entity/usuario.entity';
 import { UpdateDadosUsuarioDto } from '../dto/update-dados-usuario';
@@ -43,7 +44,9 @@ export class DadosUsuarioService {
   async updateDados(dto: UpdateDadosUsuarioDto, usuarioId: number): Promise<DadosUsuario> {
     const dados = await this.findByUsuarioId(usuarioId);
 
-    const emailMudou = dto.emailUsuario !== undefined && dto.emailUsuario !== dados.emailUsuario;
+    const novoEmail = dto.emailUsuario?.trim().toLowerCase();
+    const emailMudou =
+      novoEmail !== undefined && novoEmail !== dados.emailUsuario?.trim().toLowerCase();
     if (emailMudou) {
       // REC-09: trocar o e-mail exige a senha atual do titular.
       const { senha: senhaHash } = await this.usuarioRepository
@@ -54,12 +57,12 @@ export class DadosUsuarioService {
       await assertSenhaAtual(senhaHash, dto.senhaAtual);
 
       const emailEmUso = await this.dadosRepository.findOne({
-        where: { emailUsuario: dto.emailUsuario },
+        where: { emailUsuario: ILike(escaparLike(novoEmail)) },
       });
       if (emailEmUso && emailEmUso.id !== dados.id) {
         throw new ConflictException('Este e-mail já está em uso por outra conta.');
       }
-      dados.emailUsuario = dto.emailUsuario as string;
+      dados.emailUsuario = novoEmail;
     }
 
     if (dto.telefone !== undefined) {

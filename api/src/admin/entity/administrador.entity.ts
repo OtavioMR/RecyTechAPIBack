@@ -17,6 +17,8 @@ import { AdminPermission } from '../enums/admin-permission.enum';
  * e permissões granulares em JSONB.
  */
 @Entity('administradores')
+// REC-16: índice único funcional em LOWER(email) criado por migration (o TypeORM não modela expressões).
+@Index('UQ_administradores_email_lower_active', { synchronize: false })
 @Index('UQ_administradores_email_active', ['email'], {
   unique: true,
   where: '"deleted_at" IS NULL',

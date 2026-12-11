@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { NormalizarEmail } from '../../common/transformers/normalizar-email.transform';
 import {
   IsArray,
   IsBoolean,
@@ -6,6 +7,7 @@ import {
   IsEnum,
   IsIn,
   IsString,
+  MaxLength,
   MinLength,
   ValidateIf,
 } from 'class-validator';
@@ -16,15 +18,19 @@ export class CreateAdminDto {
   @ApiProperty({ example: 'Ana Paula Silva' })
   @IsString()
   @MinLength(3)
+  @MaxLength(120)
   nomeCompleto: string;
 
   @ApiProperty({ example: 'ana.admin@recytech.com' })
+  @NormalizarEmail()
   @IsEmail()
+  @MaxLength(254)
   email: string;
 
-  @ApiProperty({ example: 'senhaSegura123', minLength: 6 })
+  @ApiProperty({ example: 'senhaSegura123!', minLength: 12, maxLength: 72 })
   @IsString()
-  @MinLength(6)
+  @MinLength(12, { message: 'A senha do administrador deve ter pelo menos 12 caracteres.' })
+  @MaxLength(72, { message: 'A senha deve ter no máximo 72 caracteres.' })
   senha: string;
 
   @ApiProperty({
